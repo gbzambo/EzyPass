@@ -1,0 +1,241 @@
+{
+  "exam_profiles": [
+    {
+      "id": "enem",
+      "name": "ENEM",
+      "scoring_model": "tri_consistency",
+      "subject_weights": {
+        "matematica": 1,
+        "linguagens": 1,
+        "ciencias_natureza": 1,
+        "humanas": 1
+      }
+    }
+  ],
+  "topics": [
+    {
+      "id": "porcentagem",
+      "name": "Porcentagem",
+      "subject": "matematica"
+    },
+    {
+      "id": "funcao_afim",
+      "name": "Função Afim",
+      "subject": "matematica"
+    },
+    {
+      "id": "interpretacao_texto",
+      "name": "Interpretação de Texto",
+      "subject": "linguagens"
+    },
+    {
+      "id": "ecologia",
+      "name": "Ecologia",
+      "subject": "ciencias_natureza"
+    },
+    {
+      "id": "termodinamica",
+      "name": "Termodinâmica",
+      "subject": "ciencias_natureza"
+    },
+    {
+      "id": "brasil_colonia",
+      "name": "Brasil Colônia",
+      "subject": "humanas"
+    }
+  ],
+  "questions": [
+    {
+      "id": "q001",
+      "exam_id": "enem",
+      "year": 2025,
+      "topic_id": "porcentagem",
+      "difficulty_estimate": "easy",
+      "statement": "Um produto de R$ 100 recebe desconto de 20%. Qual é o preço final?",
+      "options_json": {
+        "A": "R$ 20",
+        "B": "R$ 60",
+        "C": "R$ 80",
+        "D": "R$ 90",
+        "E": "R$ 120"
+      },
+      "correct_option": "C"
+    },
+    {
+      "id": "q002",
+      "exam_id": "enem",
+      "year": 2025,
+      "topic_id": "porcentagem",
+      "difficulty_estimate": "medium",
+      "statement": "Uma conta de R$ 200 aumenta 10% e depois diminui 10%. Qual é o valor final?",
+      "options_json": {
+        "A": "R$ 180",
+        "B": "R$ 198",
+        "C": "R$ 200",
+        "D": "R$ 202",
+        "E": "R$ 220"
+      },
+      "correct_option": "B"
+    },
+    {
+      "id": "q003",
+      "exam_id": "enem",
+      "year": 2025,
+      "topic_id": "funcao_afim",
+      "difficulty_estimate": "easy",
+      "statement": "Para f(x) = 2x + 3, qual é o valor de f(4)?",
+      "options_json": {
+        "A": "7",
+        "B": "8",
+        "C": "10",
+        "D": "11",
+        "E": "12"
+      },
+      "correct_option": "D"
+    },
+    {
+      "id": "q004",
+      "exam_id": "enem",
+      "year": 2025,
+      "topic_id": "funcao_afim",
+      "difficulty_estimate": "hard",
+      "statement": "Uma função afim passa pelos pontos (2, 5) e (4, 11). Qual é seu valor em x = 0?",
+      "options_json": {
+        "A": "-1",
+        "B": "0",
+        "C": "1",
+        "D": "2",
+        "E": "3"
+      },
+      "correct_option": "A"
+    },
+    {
+      "id": "q005",
+      "exam_id": "enem",
+      "year": 2025,
+      "topic_id": "interpretacao_texto",
+      "difficulty_estimate": "easy",
+      "statement": "Leia: 'Apesar da chuva, a feira abriu no horário.' O termo 'apesar' indica:",
+      "options_json": {
+        "A": "causa",
+        "B": "conclusão",
+        "C": "condição",
+        "D": "finalidade",
+        "E": "concessão"
+      },
+      "correct_option": "E"
+    },
+    {
+      "id": "q006",
+      "exam_id": "enem",
+      "year": 2025,
+      "topic_id": "interpretacao_texto",
+      "difficulty_estimate": "medium",
+      "statement": "Leia: 'O ônibus atrasou; por isso, Ana chegou depois do início da aula.' Qual relação liga as orações?",
+      "options_json": {
+        "A": "comparação",
+        "B": "oposição",
+        "C": "consequência",
+        "D": "alternância",
+        "E": "adição"
+      },
+      "correct_option": "C"
+    },
+    {
+      "id": "q007",
+      "exam_id": "enem",
+      "year": 2025,
+      "topic_id": "ecologia",
+      "difficulty_estimate": "medium",
+      "statement": "Em uma cadeia alimentar, qual organismo costuma atuar como produtor?",
+      "options_json": {
+        "A": "alga",
+        "B": "fungo decompositor",
+        "C": "gavião",
+        "D": "cobra",
+        "E": "sapo"
+      },
+      "correct_option": "A"
+    },
+    {
+      "id": "q008",
+      "exam_id": "enem",
+      "year": 2025,
+      "topic_id": "ecologia",
+      "difficulty_estimate": "hard",
+      "statement": "A redução de predadores em uma área pode provocar inicialmente:",
+      "options_json": {
+        "A": "desaparecimento imediato das plantas",
+        "B": "aumento das populações de presas",
+        "C": "fim da competição",
+        "D": "redução da luz solar",
+        "E": "aumento da salinidade"
+      },
+      "correct_option": "B"
+    },
+    {
+      "id": "q009",
+      "exam_id": "enem",
+      "year": 2025,
+      "topic_id": "termodinamica",
+      "difficulty_estimate": "medium",
+      "statement": "Ao receber calor sem realizar trabalho, um gás em recipiente rígido tem sua energia interna:",
+      "options_json": {
+        "A": "reduzida",
+        "B": "inalterada",
+        "C": "anulada",
+        "D": "aumentada",
+        "E": "convertida integralmente em trabalho"
+      },
+      "correct_option": "D"
+    },
+    {
+      "id": "q010",
+      "exam_id": "enem",
+      "year": 2025,
+      "topic_id": "brasil_colonia",
+      "difficulty_estimate": "medium",
+      "statement": "Na economia colonial brasileira, os engenhos de açúcar utilizavam principalmente:",
+      "options_json": {
+        "A": "trabalho assalariado industrial",
+        "B": "produção voltada só ao consumo local",
+        "C": "pequenas propriedades familiares",
+        "D": "comércio sem exportação",
+        "E": "trabalho escravizado e produção para exportação"
+      },
+      "correct_option": "E"
+    }
+  ],
+  "resources": [
+    {
+      "topic_id": "porcentagem",
+      "title": "Videoaula de Porcentagem (validar link)",
+      "url": "https://www.youtube.com/watch?v=PREENCHER_LINK_VALIDADO"
+    },
+    {
+      "topic_id": "funcao_afim",
+      "title": "Videoaula de Função Afim (validar link)",
+      "url": "https://www.youtube.com/watch?v=PREENCHER_LINK_VALIDADO"
+    },
+    {
+      "topic_id": "interpretacao_texto",
+      "title": "Videoaula de Interpretação de Texto (validar link)",
+      "url": "https://www.youtube.com/watch?v=PREENCHER_LINK_VALIDADO"
+    },
+    {
+      "topic_id": "ecologia",
+      "title": "Videoaula de Ecologia (validar link)",
+      "url": "https://www.youtube.com/watch?v=PREENCHER_LINK_VALIDADO"
+    },
+    {
+      "topic_id": "termodinamica",
+      "title": "Videoaula de Termodinâmica (validar link)",
+      "url": "https://www.youtube.com/watch?v=PREENCHER_LINK_VALIDADO"
+    },
+    {
+      "topic_id": "brasil_colonia",
+      "title": "Videoaula de Brasil Colônia (validar link)",
+      "url": "https://www.youtube.com/watch?v=PREENCHER_LINK_VALIDADO"
+    }
+  ]
+}
