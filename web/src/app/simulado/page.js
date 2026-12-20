@@ -1,13 +1,15 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import seed from '@/data/questions.json';
+import { saveDiagnosticAttempt } from '@/lib/saveDiagnostic';
 
 // ============================================
 // EzyPass - Simulado Diagnóstico
 // ============================================
 
+const EXAM_ID = 'e79a1e97-ea7a-40f1-b3bd-37c02ad616c9';
 const QUESTIONS = seed.questions ?? [];
 const TOPICS = seed.topics ?? [];
 
@@ -67,14 +69,6 @@ function calculateResults(questions, answers, topics) {
   const accuracy = total > 0
     ? Math.round((correct / total) * 100)
     : 0;
-
-  // Maior pontuação significa maior necessidade de revisão.
-  //
-  // Erro com convicção: 4 pontos
-  // Não sabia responder: 3 pontos
-  // Erro com chute: 2 pontos
-  // Acerto com chute: 1 ponto
-  // Acerto com convicção: 0 pontos
 
   const topicMap = new Map();
 
@@ -232,6 +226,18 @@ export default function SimuladoPage() {
   const [isPaused, setIsPaused] = useState(false);
   const [isFinished, setIsFinished] = useState(false);
 
+  const [startedAt, setStartedAt] = useState(null);
+  const [questionStartedAt, setQuestionStartedAt] = useState(null);
+  const [saveStatus, setSaveStatus] = useState('idle');
+  const [saveError, setSaveError] = useState('');
+  const savedAttemptRef = useRef(null);
+
+  useEffect(() => {
+    const nowIso = new Date().toISOString();
+    setStartedAt((prev) => prev ?? nowIso);
+    setQuestionStartedAt((prev) => prev ?? Date.now());
+  }, []);
+
   useEffect(() => {
     if (isPaused || isFinished) return;
 
@@ -264,14 +270,57 @@ export default function SimuladoPage() {
     );
   }, [answers, isFinished]);
 
+  useEffect(() => {
+    if (!isFinished || !results) return;
+    if (savedAttemptRef.current) return;
+
+    savedAttemptRef.current = 'in_flight';
+    setSaveStatus('saving');
+    setSaveError('');
+
+    const finishedAt = new Date().toISOString();
+    const effectiveStartedAt = startedAt ?? finishedAt;
+
+    saveDiagnosticAttempt({
+      examId: EXAM_ID,
+      startedAt: effectiveStartedAt,
+      finishedAt,
+      questions: QUESTIONS,
+      answers,
+      reviewTopics: results.reviewTopics
+    })
+      .then((res) => {
+        if (res?.ok) {
+          savedAttemptRef.current = res.attemptId ?? 'saved';
+          setSaveStatus('saved');
+        } else {
+          savedAttemptRef.current = null;
+          setSaveStatus('error');
+          setSaveError(res?.error ?? 'Não foi possível salvar o diagnóstico.');
+        }
+      })
+      .catch((err) => {
+        savedAttemptRef.current = null;
+        setSaveStatus('error');
+        setSaveError(err?.message ?? 'Erro inesperado ao salvar.');
+      });
+  }, [isFinished, results, startedAt, answers]);
+
   function handleNext() {
     if (!canAdvance || !question) return;
+
+    const baseTime = questionStartedAt ?? Date.now();
+    const timeSpentSeconds = Math.max(
+      0,
+      Math.round((Date.now() - baseTime) / 1000)
+    );
 
     const answer = {
       questionId: question.id,
       topicId: question.topic_id,
       selectedOption,
-      confidence
+      confidence,
+      timeSpentSeconds
     };
 
     const updatedAnswers = [...answers, answer];
@@ -284,10 +333,17 @@ export default function SimuladoPage() {
       setIsFinished(true);
     } else {
       setCurrentIndex((previous) => previous + 1);
+      setQuestionStartedAt(Date.now());
     }
   }
 
   function handleRestart() {
+    const now = new Date().toISOString();
+    savedAttemptRef.current = null;
+    setStartedAt(now);
+    setQuestionStartedAt(Date.now());
+    setSaveStatus('idle');
+    setSaveError('');
     setCurrentIndex(0);
     setSelectedOption(null);
     setConfidence(null);
@@ -333,6 +389,24 @@ export default function SimuladoPage() {
               seus próximos estudos.
             </p>
           </header>
+
+          {saveStatus === 'saving' && (
+            <div className="rounded-xl border border-zinc-300 bg-white px-4 py-3 text-sm text-zinc-700">
+              Salvando diagnóstico no seu histórico...
+            </div>
+          )}
+
+          {saveStatus === 'saved' && (
+            <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-950">
+              Diagnóstico salvo no Supabase.
+            </div>
+          )}
+
+          {saveStatus === 'error' && (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+              Não foi possível salvar no banco: {saveError}
+            </div>
+          )}
 
           <section className="grid gap-4 sm:grid-cols-3">
             <Card>
