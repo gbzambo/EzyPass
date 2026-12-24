@@ -199,7 +199,7 @@ export async function saveDiagnosticAttempt({
     };
   }
 
-  // 3. Salva prioridades iniciais no plano de estudos
+  // 3. Atualiza ou insere prioridades no plano sem duplicar tópicos do usuário
   const planRows = (reviewTopics ?? [])
     .map((topic, idx) => {
       const dbTopicId =
@@ -218,18 +218,84 @@ export async function saveDiagnosticAttempt({
     })
     .filter(Boolean);
 
-  if (planRows.length > 0) {
-    const { error: planError } = await supabase
-      .from('study_plan_items')
-      .insert(planRows);
+  let savedPlanItemsCount = 0;
 
-    if (planError) {
+  if (planRows.length > 0) {
+    const topicIds = planRows.map((row) => row.topic_id);
+
+    const { data: existingItems, error: fetchError } = await supabase
+      .from('study_plan_items')
+      .select('id, topic_id, status')
+      .eq('user_id', user.id)
+      .in('topic_id', topicIds);
+
+    if (fetchError) {
       return {
         ok: false,
         attemptId: attempt.id,
         savedAnswersCount: answerRows.length,
-        error: `Erro ao salvar plano: ${planError.message}`
+        error: `Erro ao consultar plano existente: ${fetchError.message}`
       };
+    }
+
+    const existingByTopic = new Map();
+    for (const item of existingItems ?? []) {
+      if (!existingByTopic.has(item.topic_id)) {
+        existingByTopic.set(item.topic_id, item);
+      }
+    }
+
+    const toInsert = [];
+    const toUpdate = [];
+
+    for (const row of planRows) {
+      const existing = existingByTopic.get(row.topic_id);
+      if (existing) {
+        toUpdate.push({
+          id: existing.id,
+          priority_score: row.priority_score,
+          scheduled_week: row.scheduled_week
+        });
+      } else {
+        toInsert.push(row);
+      }
+    }
+
+    if (toInsert.length > 0) {
+      const { error: insertError } = await supabase
+        .from('study_plan_items')
+        .insert(toInsert);
+
+      if (insertError) {
+        return {
+          ok: false,
+          attemptId: attempt.id,
+          savedAnswersCount: answerRows.length,
+          error: `Erro ao salvar novos itens no plano: ${insertError.message}`
+        };
+      }
+      savedPlanItemsCount += toInsert.length;
+    }
+
+    for (const item of toUpdate) {
+      const { error: updateError } = await supabase
+        .from('study_plan_items')
+        .update({
+          priority_score: item.priority_score,
+          scheduled_week: item.scheduled_week
+        })
+        .eq('id', item.id)
+        .eq('user_id', user.id);
+
+      if (updateError) {
+        return {
+          ok: false,
+          attemptId: attempt.id,
+          savedAnswersCount: answerRows.length,
+          error: `Erro ao atualizar item do plano: ${updateError.message}`
+        };
+      }
+      savedPlanItemsCount += 1;
     }
   }
 
@@ -237,6 +303,6 @@ export async function saveDiagnosticAttempt({
     ok: true,
     attemptId: attempt.id,
     savedAnswersCount: answerRows.length,
-    savedPlanItemsCount: planRows.length
+    savedPlanItemsCount
   };
 }

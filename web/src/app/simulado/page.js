@@ -5,6 +5,11 @@ import { useRouter } from 'next/navigation';
 
 import seed from '@/data/questions.json';
 import { saveDiagnosticAttempt } from '@/lib/saveDiagnostic';
+import {
+  clearSimuladoDraft,
+  loadSimuladoDraft,
+  saveSimuladoDraft
+} from '@/lib/simuladoDraft';
 
 // ============================================
 // EzyPass - Simulado Diagnóstico
@@ -231,26 +236,72 @@ export default function SimuladoPage() {
 
   const [startedAt, setStartedAt] = useState(null);
   const [questionStartedAt, setQuestionStartedAt] = useState(null);
+  const [draftHydrated, setDraftHydrated] = useState(false);
+  const [restoredNotice, setRestoredNotice] = useState(false);
+
   const [saveStatus, setSaveStatus] = useState('idle');
   const [saveError, setSaveError] = useState('');
   const [savedCounts, setSavedCounts] = useState({ answers: 0, plan: 0 });
   const savedAttemptRef = useRef(null);
 
+  // Hidrata rascunho do localStorage no mount (evita reset no F5)
   useEffect(() => {
     const nowIso = new Date().toISOString();
-    setStartedAt((prev) => prev ?? nowIso);
-    setQuestionStartedAt((prev) => prev ?? Date.now());
+    const draft = loadSimuladoDraft(EXAM_ID);
+
+    if (draft && draft.answers.length > 0) {
+      const safeIndex = Math.min(
+        Math.max(draft.currentIndex, 0),
+        Math.max(QUESTIONS.length - 1, 0)
+      );
+
+      setStartedAt(draft.startedAt || nowIso);
+      setCurrentIndex(safeIndex);
+      setAnswers(draft.answers);
+      setSeconds(draft.elapsedSeconds);
+      setIsPaused(draft.isPaused);
+      setQuestionStartedAt(Date.now());
+      setRestoredNotice(true);
+    } else {
+      setStartedAt((prev) => prev ?? nowIso);
+      setQuestionStartedAt((prev) => prev ?? Date.now());
+    }
+
+    setDraftHydrated(true);
   }, []);
 
+  // Cronômetro efetivo
   useEffect(() => {
-    if (isPaused || isFinished) return;
+    if (!draftHydrated || isPaused || isFinished) return;
 
     const interval = setInterval(() => {
       setSeconds((previous) => previous + 1);
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [isPaused, isFinished]);
+  }, [draftHydrated, isPaused, isFinished]);
+
+  // Auto-save do rascunho no localStorage
+  useEffect(() => {
+    if (!draftHydrated || isFinished) return;
+
+    saveSimuladoDraft(EXAM_ID, {
+      startedAt,
+      currentIndex,
+      answers,
+      elapsedSeconds: seconds,
+      isPaused,
+      completed: false
+    });
+  }, [
+    draftHydrated,
+    isFinished,
+    startedAt,
+    currentIndex,
+    answers,
+    seconds,
+    isPaused
+  ]);
 
   const totalQuestions = QUESTIONS.length;
   const question = QUESTIONS[currentIndex];
@@ -274,6 +325,7 @@ export default function SimuladoPage() {
     );
   }, [answers, isFinished]);
 
+  // Salva diagnóstico no Supabase ao finalizar
   useEffect(() => {
     if (!isFinished || !results) return;
     if (savedAttemptRef.current) return;
@@ -301,6 +353,7 @@ export default function SimuladoPage() {
             plan: res.savedPlanItemsCount ?? 0
           });
           setSaveStatus('saved');
+          clearSimuladoDraft(EXAM_ID);
         } else {
           savedAttemptRef.current = null;
           setSaveStatus('error');
@@ -336,6 +389,7 @@ export default function SimuladoPage() {
     setAnswers(updatedAnswers);
     setSelectedOption(null);
     setConfidence(null);
+    setRestoredNotice(false);
 
     if (currentIndex + 1 >= totalQuestions) {
       setIsFinished(true);
@@ -347,9 +401,11 @@ export default function SimuladoPage() {
 
   function handleRestart() {
     const now = new Date().toISOString();
+    clearSimuladoDraft(EXAM_ID);
     savedAttemptRef.current = null;
     setStartedAt(now);
     setQuestionStartedAt(Date.now());
+    setRestoredNotice(false);
     setSaveStatus('idle');
     setSaveError('');
     setSavedCounts({ answers: 0, plan: 0 });
@@ -381,6 +437,8 @@ export default function SimuladoPage() {
   }
 
   if (isFinished && results) {
+    const isAuthError = /não autenticado/i.test(saveError);
+
     return (
       <main className="min-h-screen bg-zinc-100 px-4 py-10 text-zinc-950">
         <div className="mx-auto max-w-4xl space-y-8">
@@ -422,8 +480,20 @@ export default function SimuladoPage() {
           )}
 
           {saveStatus === 'error' && (
-            <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
-              Não foi possível salvar no banco: {saveError}
+            <div className="flex flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 sm:flex-row sm:items-center sm:justify-between">
+              <span>
+                Não foi possível salvar no banco: {saveError}
+                {isAuthError ? ' Seu progresso ficou salvo neste navegador.' : ''}
+              </span>
+              {isAuthError && (
+                <button
+                  type="button"
+                  onClick={() => router.push('/login?next=/simulado')}
+                  className="rounded-lg bg-zinc-950 px-4 py-2 text-xs font-semibold text-white hover:bg-zinc-800"
+                >
+                  Fazer login
+                </button>
+              )}
             </div>
           )}
 
@@ -595,6 +665,22 @@ export default function SimuladoPage() {
             </p>
           </div>
         </header>
+
+        {restoredNotice && (
+          <div className="flex flex-col gap-2 rounded-xl border border-zinc-300 bg-white px-4 py-3 text-sm text-zinc-700 sm:flex-row sm:items-center sm:justify-between">
+            <span>
+              Rascunho restaurado: você já respondeu {answers.length} de{' '}
+              {totalQuestions} questões.
+            </span>
+            <button
+              type="button"
+              onClick={handleRestart}
+              className="text-left font-semibold text-zinc-950 underline hover:text-zinc-700 sm:text-right"
+            >
+              Reiniciar do zero
+            </button>
+          </div>
+        )}
 
         <section>
           <div className="mb-3 flex justify-between text-sm">
