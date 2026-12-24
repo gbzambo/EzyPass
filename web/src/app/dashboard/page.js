@@ -5,6 +5,46 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 
+const TOPIC_LABELS_BY_SLUG = {
+  porcentagem: 'Porcentagem',
+  funcao_afim: 'Função Afim',
+  interpretacao_texto: 'Interpretação de Texto',
+  ecologia: 'Ecologia',
+  termodinamica: 'Termodinâmica',
+  brasil_colonia: 'Brasil Colônia',
+};
+
+function resolveTopicLabel(item) {
+  const topicRelation = Array.isArray(item?.topics) ? item.topics[0] : item?.topics;
+
+  const directName =
+    topicRelation?.name ||
+    topicRelation?.title ||
+    item?.topic_name ||
+    null;
+
+  if (directName && typeof directName === 'string') {
+    return directName.trim();
+  }
+
+  const slug = topicRelation?.slug || item?.topic_slug || null;
+  if (slug && TOPIC_LABELS_BY_SLUG[slug]) {
+    return TOPIC_LABELS_BY_SLUG[slug];
+  }
+
+  if (slug) {
+    return slug.replaceAll('_', ' ');
+  }
+
+  return 'Tópico prioritário';
+}
+
+function formatPlanStatus(status) {
+  if (status === 'em_andamento') return 'em andamento';
+  if (status === 'concluido') return 'concluído';
+  return 'pendente';
+}
+
 export default function DashboardPage() {
   const router = useRouter();
 
@@ -40,7 +80,7 @@ export default function DashboardPage() {
       } = await supabase.auth.getUser();
 
       if (authError || !user) {
-        router.push('/login');
+        router.replace('/login?next=/dashboard');
         return;
       }
 
@@ -67,7 +107,7 @@ export default function DashboardPage() {
         .slice(0, 5);
 
       const attemptIds = sortedAttempts.map((a) => a.id);
-      let answersByAttempt = {};
+      const answersByAttempt = {};
       let partialError = null;
 
       if (attemptIds.length > 0) {
@@ -122,7 +162,7 @@ export default function DashboardPage() {
 
       const { data: planData, error: planError } = await supabase
         .from('study_plan_items')
-        .select('id, priority_score, status, scheduled_week, topics(*)')
+        .select('id, topic_id, priority_score, status, scheduled_week, topics(id, name, slug)')
         .eq('user_id', user.id)
         .order('priority_score', { ascending: false });
 
@@ -135,13 +175,21 @@ export default function DashboardPage() {
         setAttempts(formattedAttempts);
 
         if (!planError && planData) {
+          const normalizedPlan = planData.map((item) => ({
+            ...item,
+            topicLabel: resolveTopicLabel(item),
+          }));
+
           setPlanStats({
-            total: planData.length,
-            concluido: planData.filter((i) => i.status === 'concluido').length,
-            em_andamento: planData.filter((i) => i.status === 'em_andamento').length,
-            pendente: planData.filter((i) => i.status === 'pendente').length,
+            total: normalizedPlan.length,
+            concluido: normalizedPlan.filter((i) => i.status === 'concluido').length,
+            em_andamento: normalizedPlan.filter((i) => i.status === 'em_andamento').length,
+            pendente: normalizedPlan.filter((i) => i.status === 'pendente').length,
           });
-          setTopItem(planData.find((i) => i.status !== 'concluido') || null);
+
+          setTopItem(
+            normalizedPlan.find((i) => i.status !== 'concluido') || null
+          );
         }
 
         setLoading(false);
@@ -253,13 +301,10 @@ export default function DashboardPage() {
             {topItem ? (
               <>
                 <p className="text-lg font-semibold text-white mt-1">
-                  {topItem.topics?.name ||
-                    topItem.topics?.title ||
-                    topItem.topics?.slug ||
-                    'Tópico prioritário'}
+                  {topItem.topicLabel}
                 </p>
                 <p className="text-xs text-zinc-400 mt-0.5">
-                  Semana {topItem.scheduled_week ?? 1} · Status: {topItem.status}
+                  Semana {topItem.scheduled_week ?? 1} · Status: {formatPlanStatus(topItem.status)}
                 </p>
               </>
             ) : (
