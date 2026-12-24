@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { safeNextPath } from '@/lib/safeNextPath';
 import { supabase } from '@/lib/supabase';
 
 export default function LoginPage() {
@@ -36,7 +37,8 @@ export default function LoginPage() {
       if (error) {
         setMessage(error.message);
       } else {
-        router.push('/simulado');
+        const next = new URLSearchParams(window.location.search).get('next');
+        router.push(safeNextPath(next));
       }
     }
 
