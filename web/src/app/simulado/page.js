@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 
 import seed from '@/data/questions.json';
 import { saveDiagnosticAttempt } from '@/lib/saveDiagnostic';
@@ -218,6 +219,8 @@ function SecondaryButton({ children, onClick }) {
 // ============================================
 
 export default function SimuladoPage() {
+  const router = useRouter();
+
   const [currentIndex, setCurrentIndex] = useState(0);
   const [selectedOption, setSelectedOption] = useState(null);
   const [confidence, setConfidence] = useState(null);
@@ -230,6 +233,7 @@ export default function SimuladoPage() {
   const [questionStartedAt, setQuestionStartedAt] = useState(null);
   const [saveStatus, setSaveStatus] = useState('idle');
   const [saveError, setSaveError] = useState('');
+  const [savedCounts, setSavedCounts] = useState({ answers: 0, plan: 0 });
   const savedAttemptRef = useRef(null);
 
   useEffect(() => {
@@ -292,6 +296,10 @@ export default function SimuladoPage() {
       .then((res) => {
         if (res?.ok) {
           savedAttemptRef.current = res.attemptId ?? 'saved';
+          setSavedCounts({
+            answers: res.savedAnswersCount ?? 0,
+            plan: res.savedPlanItemsCount ?? 0
+          });
           setSaveStatus('saved');
         } else {
           savedAttemptRef.current = null;
@@ -344,6 +352,7 @@ export default function SimuladoPage() {
     setQuestionStartedAt(Date.now());
     setSaveStatus('idle');
     setSaveError('');
+    setSavedCounts({ answers: 0, plan: 0 });
     setCurrentIndex(0);
     setSelectedOption(null);
     setConfidence(null);
@@ -397,8 +406,18 @@ export default function SimuladoPage() {
           )}
 
           {saveStatus === 'saved' && (
-            <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-950">
-              Diagnóstico salvo no Supabase.
+            <div className="flex flex-col gap-3 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-950 sm:flex-row sm:items-center sm:justify-between">
+              <span>
+                Diagnóstico salvo no Supabase ({savedCounts.answers} respostas,{' '}
+                {savedCounts.plan} itens no plano).
+              </span>
+              <button
+                type="button"
+                onClick={() => router.push('/dashboard')}
+                className="rounded-lg bg-zinc-950 px-4 py-2 text-xs font-semibold text-white hover:bg-zinc-800"
+              >
+                Ir para o dashboard
+              </button>
             </div>
           )}
 

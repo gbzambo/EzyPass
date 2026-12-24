@@ -9,6 +9,12 @@ const TOPIC_UUID_BY_SLUG = {
   brasil_colonia: '237f92ae-3ade-4276-a18d-e63ffa54f1e8'
 };
 
+function normalizeText(value) {
+  return typeof value === 'string'
+    ? value.replace(/\s+/g, ' ').trim().toLowerCase()
+    : '';
+}
+
 async function resolveQuestionUuidMap(questions, examId, questionIdMap) {
   const map = { ...questionIdMap };
   const missingQuestions = (questions ?? []).filter(
@@ -16,35 +22,74 @@ async function resolveQuestionUuidMap(questions, examId, questionIdMap) {
   );
 
   if (missingQuestions.length === 0) {
-    return map;
+    return { map, debug: { source: 'already_mapped', count: Object.keys(map).length } };
   }
 
-  let query = supabase
-    .from('questions')
-    .select('id, topic_id, statement');
+  let dbQuestions = [];
+  let queryError = null;
 
   if (examId) {
-    query = query.eq('exam_id', examId);
+    const byExam = await supabase
+      .from('questions')
+      .select('id, topic_id, statement, exam_id')
+      .eq('exam_id', examId);
+
+    queryError = byExam.error;
+    if (!byExam.error && Array.isArray(byExam.data) && byExam.data.length > 0) {
+      dbQuestions = byExam.data;
+    }
   }
 
-  const { data: dbQuestions, error } = await query;
-  if (error || !Array.isArray(dbQuestions)) {
-    return map;
+  if (dbQuestions.length === 0) {
+    const allRes = await supabase
+      .from('questions')
+      .select('id, topic_id, statement, exam_id');
+
+    queryError = allRes.error;
+    if (!allRes.error && Array.isArray(allRes.data)) {
+      dbQuestions = allRes.data;
+    }
+  }
+
+  if (dbQuestions.length === 0) {
+    return {
+      map,
+      debug: {
+        dbCount: 0,
+        queryError: queryError?.message ?? null
+      }
+    };
   }
 
   const usedDbIds = new Set(Object.values(map));
 
   for (const q of missingQuestions) {
     const expectedTopicUuid = TOPIC_UUID_BY_SLUG[q.topic_id];
-    const match = dbQuestions.find((row) => {
+    const qNorm = normalizeText(q.statement);
+
+    // 1. Match exato por topic_id + statement
+    let match = dbQuestions.find((row) => {
       if (usedDbIds.has(row.id)) return false;
       const sameTopic = expectedTopicUuid ? row.topic_id === expectedTopicUuid : true;
-      const sameStatement =
-        typeof q.statement === 'string' &&
-        typeof row.statement === 'string' &&
-        row.statement.trim() === q.statement.trim();
-      return sameTopic && sameStatement;
+      return sameTopic && qNorm && normalizeText(row.statement) === qNorm;
     });
+
+    // 2. Fallback: match só por statement normalizado
+    if (!match && qNorm) {
+      match = dbQuestions.find((row) => {
+        if (usedDbIds.has(row.id)) return false;
+        return normalizeText(row.statement) === qNorm;
+      });
+    }
+
+    // 3. Fallback: match por início do enunciado (primeiros 60 chars)
+    if (!match && qNorm.length >= 25) {
+      const prefix = qNorm.slice(0, 60);
+      match = dbQuestions.find((row) => {
+        if (usedDbIds.has(row.id)) return false;
+        return normalizeText(row.statement).startsWith(prefix);
+      });
+    }
 
     if (match) {
       map[q.id] = match.id;
@@ -52,7 +97,14 @@ async function resolveQuestionUuidMap(questions, examId, questionIdMap) {
     }
   }
 
-  return map;
+  return {
+    map,
+    debug: {
+      dbCount: dbQuestions.length,
+      matchedCount: Object.keys(map).length,
+      queryError: queryError?.message ?? null
+    }
+  };
 }
 
 export async function saveDiagnosticAttempt({
@@ -96,7 +148,7 @@ export async function saveDiagnosticAttempt({
   }
 
   // 2. Resolve UUIDs reais das questões e insere respostas
-  const resolvedQuestionMap = await resolveQuestionUuidMap(
+  const { map: resolvedQuestionMap, debug } = await resolveQuestionUuidMap(
     questions,
     examId,
     questionIdMap
@@ -119,14 +171,32 @@ export async function saveDiagnosticAttempt({
     })
     .filter(Boolean);
 
-  if (answerRows.length > 0) {
-    const { error: answersError } = await supabase
-      .from('attempt_answers')
-      .upsert(answerRows, { onConflict: 'attempt_id,question_id' });
+  if (answerRows.length === 0) {
+    return {
+      ok: false,
+      attemptId: attempt.id,
+      savedAnswersCount: 0,
+      savedPlanItemsCount: 0,
+      error: `Nenhuma resposta conseguiu resolver o ID da questão no banco. (questions no banco: ${debug.dbCount ?? 0}${debug.queryError ? `, erro: ${debug.queryError}` : ''})`
+    };
+  }
 
-    if (answersError) {
-      return { ok: false, error: answersError.message };
-    }
+  let { error: answersError } = await supabase
+    .from('attempt_answers')
+    .upsert(answerRows, { onConflict: 'attempt_id,question_id' });
+
+  if (answersError && /no unique|on conflict/i.test(answersError.message || '')) {
+    const insertRes = await supabase.from('attempt_answers').insert(answerRows);
+    answersError = insertRes.error;
+  }
+
+  if (answersError) {
+    return {
+      ok: false,
+      attemptId: attempt.id,
+      savedAnswersCount: 0,
+      error: `Erro ao salvar respostas: ${answersError.message}`
+    };
   }
 
   // 3. Salva prioridades iniciais no plano de estudos
@@ -154,7 +224,12 @@ export async function saveDiagnosticAttempt({
       .insert(planRows);
 
     if (planError) {
-      return { ok: false, error: planError.message };
+      return {
+        ok: false,
+        attemptId: attempt.id,
+        savedAnswersCount: answerRows.length,
+        error: `Erro ao salvar plano: ${planError.message}`
+      };
     }
   }
 
