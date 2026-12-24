@@ -17,6 +17,15 @@ const TOPIC_LABELS_BY_SLUG = {
 function resolveTopicLabel(item) {
   const topicRelation = Array.isArray(item?.topics) ? item.topics[0] : item?.topics;
 
+  const subtopic = topicRelation?.subtopic?.trim();
+  const subject = topicRelation?.subject?.trim();
+
+  if (subtopic && subject) {
+    return `${subject} — ${subtopic}`;
+  }
+  if (subtopic) return subtopic;
+  if (subject) return subject;
+
   const directName =
     topicRelation?.name ||
     topicRelation?.title ||
@@ -162,7 +171,7 @@ export default function DashboardPage() {
 
       const { data: planData, error: planError } = await supabase
         .from('study_plan_items')
-        .select('id, topic_id, priority_score, status, scheduled_week, topics(id, name, slug)')
+        .select('id, topic_id, priority_score, status, scheduled_week, topics(id, subject, subtopic, exam_weight)')
         .eq('user_id', user.id)
         .order('priority_score', { ascending: false });
 
