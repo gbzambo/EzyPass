@@ -5,38 +5,14 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 
-const TOPIC_LABELS_BY_SLUG = {
-  porcentagem: 'Porcentagem',
-  funcao_afim: 'Função Afim',
-  interpretacao_texto: 'Interpretação de Texto',
-  ecologia: 'Ecologia',
-  termodinamica: 'Termodinâmica',
-  brasil_colonia: 'Brasil Colônia',
-};
-
+// `topics` tem `subject` e `subtopic` (supabase/schema.sql); não existe `name` nem `slug`.
 function resolveTopicLabel(item) {
-  const topicRelation = Array.isArray(item?.topics) ? item.topics[0] : item?.topics;
+  const topic = Array.isArray(item?.topics) ? item.topics[0] : item?.topics;
+  const label = topic?.subtopic || topic?.subject;
 
-  const directName =
-    topicRelation?.name ||
-    topicRelation?.title ||
-    item?.topic_name ||
-    null;
-
-  if (directName && typeof directName === 'string') {
-    return directName.trim();
-  }
-
-  const slug = topicRelation?.slug || item?.topic_slug || null;
-  if (slug && TOPIC_LABELS_BY_SLUG[slug]) {
-    return TOPIC_LABELS_BY_SLUG[slug];
-  }
-
-  if (slug) {
-    return slug.replaceAll('_', ' ');
-  }
-
-  return 'Tópico prioritário';
+  return typeof label === 'string' && label.trim()
+    ? label.trim()
+    : 'Tópico prioritário';
 }
 
 function formatPlanStatus(status) {
@@ -86,9 +62,10 @@ export default function DashboardPage() {
 
       const { data: attemptsData, error: attemptsError } = await supabase
         .from('attempts')
-        .select('*')
+        .select('id, started_at, finished_at')
         .eq('user_id', user.id)
-        .limit(10);
+        .order('started_at', { ascending: false })
+        .limit(5);
 
       if (attemptsError) {
         if (active) {
@@ -162,7 +139,7 @@ export default function DashboardPage() {
 
       const { data: planData, error: planError } = await supabase
         .from('study_plan_items')
-        .select('id, topic_id, priority_score, status, scheduled_week, topics(id, name, slug)')
+        .select('id, topic_id, priority_score, status, scheduled_week, topics(subject, subtopic)')
         .eq('user_id', user.id)
         .order('priority_score', { ascending: false });
 
@@ -311,7 +288,9 @@ export default function DashboardPage() {
               <p className="text-sm text-zinc-300 mt-1">
                 {attempts.length === 0
                   ? 'Faça seu primeiro diagnóstico para gerar seu plano semanal.'
-                  : 'Todos os tópicos do seu plano atual estão concluídos.'}
+                  : planStats.total > 0
+                    ? 'Todos os tópicos do seu plano atual estão concluídos.'
+                    : 'Seu plano ainda não tem tópicos. Refaça o diagnóstico para gerá-lo.'}
               </p>
             )}
           </div>
