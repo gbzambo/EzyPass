@@ -160,11 +160,27 @@ export default function DashboardPage() {
         };
       });
 
-      const { data: planData, error: planError } = await supabase
+      let planData = null;
+      let planError = null;
+
+      const joinedPlanRes = await supabase
         .from('study_plan_items')
-        .select('id, topic_id, priority_score, status, scheduled_week, topics(id, name, slug)')
+        .select('id, topic_id, priority_score, status, scheduled_week, topics(*)')
         .eq('user_id', user.id)
         .order('priority_score', { ascending: false });
+
+      if (joinedPlanRes.error) {
+        const plainPlanRes = await supabase
+          .from('study_plan_items')
+          .select('id, topic_id, priority_score, status, scheduled_week')
+          .eq('user_id', user.id)
+          .order('priority_score', { ascending: false });
+
+        planData = plainPlanRes.data;
+        planError = plainPlanRes.error;
+      } else {
+        planData = joinedPlanRes.data;
+      }
 
       if (planError && !partialError) {
         partialError = `Erro ao carregar plano: ${planError.message}`;
