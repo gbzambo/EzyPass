@@ -8,11 +8,14 @@ import { supabase } from '@/lib/supabase';
 // `topics` tem `subject` e `subtopic` (supabase/schema.sql); não existe `name` nem `slug`.
 function resolveTopicLabel(item) {
   const topic = Array.isArray(item?.topics) ? item.topics[0] : item?.topics;
-  const label = topic?.subtopic || topic?.subject;
+  const subject = typeof topic?.subject === 'string' ? topic.subject.trim() : '';
+  const subtopic = typeof topic?.subtopic === 'string' ? topic.subtopic.trim() : '';
 
-  return typeof label === 'string' && label.trim()
-    ? label.trim()
-    : 'Tópico prioritário';
+  if (subject && subtopic) {
+    return `${subject} — ${subtopic}`;
+  }
+
+  return subtopic || subject || 'Tópico prioritário';
 }
 
 function formatPlanStatus(status) {
@@ -139,7 +142,7 @@ export default function DashboardPage() {
 
       const { data: planData, error: planError } = await supabase
         .from('study_plan_items')
-        .select('id, topic_id, priority_score, status, scheduled_week, topics(subject, subtopic)')
+        .select('id, topic_id, priority_score, status, scheduled_week, topics(id, subject, subtopic, exam_weight)')
         .eq('user_id', user.id)
         .order('priority_score', { ascending: false });
 
