@@ -144,7 +144,10 @@ export default function DashboardPage() {
         .from('study_plan_items')
         .select('id, topic_id, priority_score, status, scheduled_week, topics(id, subject, subtopic, exam_weight)')
         .eq('user_id', user.id)
-        .order('priority_score', { ascending: false });
+        .eq('is_active', true)
+        .order('priority_score', { ascending: false })
+        .order('evidence_count', { ascending: false })
+        .order('topic_id', { ascending: true });
 
       if (planError && !partialError) {
         partialError = `Erro ao carregar plano: ${planError.message}`;

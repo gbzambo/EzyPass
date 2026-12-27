@@ -107,15 +107,15 @@ async function resolveQuestionUuidMap(questions, examId, questionIdMap) {
   };
 }
 
+// Salva a tentativa e as respostas. O plano é responsabilidade do servidor:
+// ver requestPlanRecalc.js e server/recalculatePlan.js.
 export async function saveDiagnosticAttempt({
   examId = null,
   startedAt,
   finishedAt = new Date().toISOString(),
   questions,
   answers,
-  reviewTopics,
-  questionIdMap = {},
-  topicIdMap = {}
+  questionIdMap = {}
 }) {
   if (!supabase) {
     return { ok: false, error: 'Cliente Supabase não configurado.' };
@@ -176,7 +176,6 @@ export async function saveDiagnosticAttempt({
       ok: false,
       attemptId: attempt.id,
       savedAnswersCount: 0,
-      savedPlanItemsCount: 0,
       error: `Nenhuma resposta conseguiu resolver o ID da questão no banco. (questions no banco: ${debug.dbCount ?? 0}${debug.queryError ? `, erro: ${debug.queryError}` : ''})`
     };
   }
@@ -199,110 +198,9 @@ export async function saveDiagnosticAttempt({
     };
   }
 
-  // 3. Atualiza ou insere prioridades no plano sem duplicar tópicos do usuário
-  const planRows = (reviewTopics ?? [])
-    .map((topic, idx) => {
-      const dbTopicId =
-        topic.dbId ??
-        topicIdMap[topic.topicId] ??
-        TOPIC_UUID_BY_SLUG[topic.topicId];
-      if (!dbTopicId) return null;
-
-      return {
-        user_id: user.id,
-        topic_id: dbTopicId,
-        priority_score: Number(topic.priorityScore ?? 0),
-        status: 'pendente',
-        scheduled_week: idx < 3 ? 1 : 2
-      };
-    })
-    .filter(Boolean);
-
-  let savedPlanItemsCount = 0;
-
-  if (planRows.length > 0) {
-    const topicIds = planRows.map((row) => row.topic_id);
-
-    const { data: existingItems, error: fetchError } = await supabase
-      .from('study_plan_items')
-      .select('id, topic_id, status')
-      .eq('user_id', user.id)
-      .in('topic_id', topicIds);
-
-    if (fetchError) {
-      return {
-        ok: false,
-        attemptId: attempt.id,
-        savedAnswersCount: answerRows.length,
-        error: `Erro ao consultar plano existente: ${fetchError.message}`
-      };
-    }
-
-    const existingByTopic = new Map();
-    for (const item of existingItems ?? []) {
-      if (!existingByTopic.has(item.topic_id)) {
-        existingByTopic.set(item.topic_id, item);
-      }
-    }
-
-    const toInsert = [];
-    const toUpdate = [];
-
-    for (const row of planRows) {
-      const existing = existingByTopic.get(row.topic_id);
-      if (existing) {
-        toUpdate.push({
-          id: existing.id,
-          priority_score: row.priority_score,
-          scheduled_week: row.scheduled_week
-        });
-      } else {
-        toInsert.push(row);
-      }
-    }
-
-    if (toInsert.length > 0) {
-      const { error: insertError } = await supabase
-        .from('study_plan_items')
-        .insert(toInsert);
-
-      if (insertError) {
-        return {
-          ok: false,
-          attemptId: attempt.id,
-          savedAnswersCount: answerRows.length,
-          error: `Erro ao salvar novos itens no plano: ${insertError.message}`
-        };
-      }
-      savedPlanItemsCount += toInsert.length;
-    }
-
-    for (const item of toUpdate) {
-      const { error: updateError } = await supabase
-        .from('study_plan_items')
-        .update({
-          priority_score: item.priority_score,
-          scheduled_week: item.scheduled_week
-        })
-        .eq('id', item.id)
-        .eq('user_id', user.id);
-
-      if (updateError) {
-        return {
-          ok: false,
-          attemptId: attempt.id,
-          savedAnswersCount: answerRows.length,
-          error: `Erro ao atualizar item do plano: ${updateError.message}`
-        };
-      }
-      savedPlanItemsCount += 1;
-    }
-  }
-
   return {
     ok: true,
     attemptId: attempt.id,
-    savedAnswersCount: answerRows.length,
-    savedPlanItemsCount
+    savedAnswersCount: answerRows.length
   };
 }
