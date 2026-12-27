@@ -4,12 +4,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
 import seed from '@/data/questions.json';
+import { requestPlanRecalc } from '@/lib/requestPlanRecalc';
 import { saveDiagnosticAttempt } from '@/lib/saveDiagnostic';
 import {
   clearSimuladoDraft,
   loadSimuladoDraft,
   saveSimuladoDraft
 } from '@/lib/simuladoDraft';
+import { evidenceLabel } from '../../../../src/core/priorityEngine.js';
 
 // ============================================
 // EzyPass - Simulado Diagnóstico
@@ -37,6 +39,12 @@ const CONFIDENCE_OPTIONS = [
   }
 ];
 
+const BANDS = {
+  alta: { label: 'Alta prioridade', className: 'bg-red-100 text-red-900' },
+  media: { label: 'Média prioridade', className: 'bg-amber-100 text-amber-950' },
+  baixa: { label: 'Baixa prioridade', className: 'bg-zinc-200 text-zinc-900' }
+};
+
 const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E'];
 
 // ============================================
@@ -53,7 +61,8 @@ function formatTime(seconds) {
   ].join(':');
 }
 
-function calculateResults(questions, answers, topics) {
+// Só o placar desta tentativa. A prioridade vem do servidor (RN-01).
+function calculateResults(questions, answers) {
   const total = questions.length;
 
   const correct = answers.filter((answer) => {
@@ -76,74 +85,13 @@ function calculateResults(questions, answers, topics) {
     ? Math.round((correct / total) * 100)
     : 0;
 
-  const topicMap = new Map();
-
-  for (const question of questions) {
-    const answer = answers.find(
-      (item) => item.questionId === question.id
-    );
-
-    if (!answer) continue;
-
-    const isCorrect =
-      answer.selectedOption === question.correct_option;
-
-    let priority = 0;
-
-    if (!isCorrect && answer.confidence === 'conviccao') {
-      priority = 4;
-    } else if (answer.confidence === 'nao_sabia') {
-      priority = 3;
-    } else if (!isCorrect && answer.confidence === 'chute') {
-      priority = 2;
-    } else if (isCorrect && answer.confidence === 'chute') {
-      priority = 1;
-    }
-
-    const previous = topicMap.get(question.topic_id) ?? {
-      topicId: question.topic_id,
-      score: 0,
-      total: 0,
-      correct: 0
-    };
-
-    topicMap.set(question.topic_id, {
-      ...previous,
-      score: previous.score + priority,
-      total: previous.total + 1,
-      correct: previous.correct + Number(isCorrect)
-    });
-  }
-
-  const reviewTopics = Array.from(topicMap.values())
-    .map((item) => {
-      const topic = topics.find(
-        (topic) => topic.id === item.topicId
-      );
-
-      return {
-        ...item,
-        name: topic?.name ?? item.topicId,
-        priorityScore: item.score / item.total
-      };
-    })
-    .filter((item) => item.score > 0)
-    .sort((a, b) => {
-      return (
-        b.priorityScore - a.priorityScore ||
-        b.score - a.score ||
-        a.name.localeCompare(b.name)
-      );
-    });
-
   return {
     total,
     correct,
     incorrect: total - correct,
     accuracy,
     guesses,
-    guessRate,
-    reviewTopics
+    guessRate
   };
 }
 
@@ -235,14 +183,20 @@ export default function SimuladoPage() {
   const [isFinished, setIsFinished] = useState(false);
 
   const [startedAt, setStartedAt] = useState(null);
-  const [questionStartedAt, setQuestionStartedAt] = useState(null);
   const [draftHydrated, setDraftHydrated] = useState(false);
   const [restoredNotice, setRestoredNotice] = useState(false);
 
   const [saveStatus, setSaveStatus] = useState('idle');
   const [saveError, setSaveError] = useState('');
-  const [savedCounts, setSavedCounts] = useState({ answers: 0, plan: 0 });
+  const [savedAnswersCount, setSavedAnswersCount] = useState(0);
   const savedAttemptRef = useRef(null);
+
+  const [planStatus, setPlanStatus] = useState('idle');
+  const [planError, setPlanError] = useState('');
+  const [priorities, setPriorities] = useState([]);
+
+  // Tempo líquido da questão atual: a pausa não conta (RN-01).
+  const questionTimerRef = useRef({ activeMs: 0, runningSince: null });
 
   // Hidrata rascunho do localStorage no mount (evita reset no F5)
   useEffect(() => {
@@ -260,11 +214,9 @@ export default function SimuladoPage() {
       setAnswers(draft.answers);
       setSeconds(draft.elapsedSeconds);
       setIsPaused(draft.isPaused);
-      setQuestionStartedAt(Date.now());
       setRestoredNotice(true);
     } else {
       setStartedAt((prev) => prev ?? nowIso);
-      setQuestionStartedAt((prev) => prev ?? Date.now());
     }
 
     setDraftHydrated(true);
@@ -274,11 +226,18 @@ export default function SimuladoPage() {
   useEffect(() => {
     if (!draftHydrated || isPaused || isFinished) return;
 
+    const timer = questionTimerRef.current;
+    timer.runningSince = Date.now();
+
     const interval = setInterval(() => {
       setSeconds((previous) => previous + 1);
     }, 1000);
 
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(interval);
+      timer.activeMs += Date.now() - timer.runningSince;
+      timer.runningSince = null;
+    };
   }, [draftHydrated, isPaused, isFinished]);
 
   // Auto-save do rascunho no localStorage
@@ -318,12 +277,23 @@ export default function SimuladoPage() {
   const results = useMemo(() => {
     if (!isFinished) return null;
 
-    return calculateResults(
-      QUESTIONS,
-      answers,
-      TOPICS
-    );
+    return calculateResults(QUESTIONS, answers);
   }, [answers, isFinished]);
+
+  // Prioridades e plano: calculados e gravados no servidor a partir das respostas salvas.
+  async function refreshPlan() {
+    setPlanStatus('loading');
+    setPlanError('');
+
+    try {
+      const { priorities: ranked } = await requestPlanRecalc();
+      setPriorities(ranked);
+      setPlanStatus('ready');
+    } catch (err) {
+      setPlanStatus('error');
+      setPlanError(err?.message ?? 'Não foi possível montar o plano.');
+    }
+  }
 
   // Salva diagnóstico no Supabase ao finalizar
   useEffect(() => {
@@ -342,18 +312,15 @@ export default function SimuladoPage() {
       startedAt: effectiveStartedAt,
       finishedAt,
       questions: QUESTIONS,
-      answers,
-      reviewTopics: results.reviewTopics
+      answers
     })
       .then((res) => {
         if (res?.ok) {
           savedAttemptRef.current = res.attemptId ?? 'saved';
-          setSavedCounts({
-            answers: res.savedAnswersCount ?? 0,
-            plan: res.savedPlanItemsCount ?? 0
-          });
+          setSavedAnswersCount(res.savedAnswersCount ?? 0);
           setSaveStatus('saved');
           clearSimuladoDraft(EXAM_ID);
+          refreshPlan();
         } else {
           savedAttemptRef.current = null;
           setSaveStatus('error');
@@ -367,13 +334,19 @@ export default function SimuladoPage() {
       });
   }, [isFinished, results, startedAt, answers]);
 
+  function resetQuestionTimer() {
+    questionTimerRef.current.activeMs = 0;
+    questionTimerRef.current.runningSince = Date.now();
+  }
+
   function handleNext() {
     if (!canAdvance || !question) return;
 
-    const baseTime = questionStartedAt ?? Date.now();
+    const now = Date.now();
+    const { activeMs, runningSince } = questionTimerRef.current;
     const timeSpentSeconds = Math.max(
       0,
-      Math.round((Date.now() - baseTime) / 1000)
+      Math.round((activeMs + (now - (runningSince ?? now))) / 1000)
     );
 
     const answer = {
@@ -390,12 +363,12 @@ export default function SimuladoPage() {
     setSelectedOption(null);
     setConfidence(null);
     setRestoredNotice(false);
+    resetQuestionTimer();
 
     if (currentIndex + 1 >= totalQuestions) {
       setIsFinished(true);
     } else {
       setCurrentIndex((previous) => previous + 1);
-      setQuestionStartedAt(Date.now());
     }
   }
 
@@ -404,11 +377,14 @@ export default function SimuladoPage() {
     clearSimuladoDraft(EXAM_ID);
     savedAttemptRef.current = null;
     setStartedAt(now);
-    setQuestionStartedAt(Date.now());
+    resetQuestionTimer();
     setRestoredNotice(false);
     setSaveStatus('idle');
     setSaveError('');
-    setSavedCounts({ answers: 0, plan: 0 });
+    setSavedAnswersCount(0);
+    setPlanStatus('idle');
+    setPlanError('');
+    setPriorities([]);
     setCurrentIndex(0);
     setSelectedOption(null);
     setConfidence(null);
@@ -466,8 +442,7 @@ export default function SimuladoPage() {
           {saveStatus === 'saved' && (
             <div className="flex flex-col gap-3 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-950 sm:flex-row sm:items-center sm:justify-between">
               <span>
-                Diagnóstico salvo no Supabase ({savedCounts.answers} respostas,{' '}
-                {savedCounts.plan} itens no plano).
+                Diagnóstico salvo ({savedAnswersCount} respostas).
               </span>
               <button
                 type="button"
@@ -539,25 +514,33 @@ export default function SimuladoPage() {
               </h2>
 
               <p className="mt-2 text-sm text-zinc-600">
-                Os tópicos são priorizados considerando
-                erros e confiança nas respostas.
+                Consideram suas respostas, o peso de cada tópico
+                na prova e o peso da área na sua meta.
               </p>
             </div>
 
-            {results.reviewTopics.length === 0 ? (
-              <div className="rounded-xl bg-emerald-50 p-5">
-                <p className="font-semibold text-emerald-950">
-                  Excelente resultado!
-                </p>
-
-                <p className="mt-1 text-sm text-emerald-900">
-                  Nenhum tópico apresentou necessidade
-                  imediata de revisão.
-                </p>
+            {planStatus === 'error' ? (
+              <div className="flex flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950 sm:flex-row sm:items-center sm:justify-between">
+                <span>
+                  Suas respostas estão salvas, mas o plano não foi montado: {planError}
+                </span>
+                <SecondaryButton onClick={refreshPlan}>
+                  Tentar de novo
+                </SecondaryButton>
               </div>
+            ) : planStatus !== 'ready' ? (
+              <p className="text-sm text-zinc-600">
+                {saveStatus === 'error'
+                  ? 'As prioridades aparecem depois que o diagnóstico for salvo.'
+                  : 'Calculando suas prioridades...'}
+              </p>
+            ) : priorities.length === 0 ? (
+              <p className="text-sm text-zinc-600">
+                Nenhum tópico disponível para priorizar.
+              </p>
             ) : (
               <div className="space-y-4">
-                {results.reviewTopics.map((topic, index) => (
+                {priorities.map((topic, index) => (
                   <div
                     key={topic.topicId}
                     className="
@@ -569,7 +552,7 @@ export default function SimuladoPage() {
                     <div className="flex items-center gap-4">
                       <div
                         className="
-                          flex h-10 w-10 items-center justify-center
+                          flex h-10 w-10 shrink-0 items-center justify-center
                           rounded-lg bg-zinc-950
                           font-bold text-white
                         "
@@ -583,7 +566,9 @@ export default function SimuladoPage() {
                         </h3>
 
                         <p className="text-sm text-zinc-600">
-                          {topic.correct} de {topic.total} acertos
+                          {evidenceLabel(topic.evidenceCount)}
+                          {topic.evidenceCount > 0 &&
+                            ` · ${topic.correctCount} de ${topic.evidenceCount} acertos`}
                         </p>
                       </div>
                     </div>
@@ -592,20 +577,10 @@ export default function SimuladoPage() {
                       className={`
                         rounded-full px-3 py-1
                         text-xs font-bold
-                        ${
-                          topic.priorityScore >= 3
-                            ? 'bg-red-100 text-red-900'
-                            : topic.priorityScore >= 2
-                              ? 'bg-amber-100 text-amber-950'
-                              : 'bg-zinc-200 text-zinc-900'
-                        }
+                        ${BANDS[topic.band].className}
                       `}
                     >
-                      {topic.priorityScore >= 3
-                        ? 'Alta prioridade'
-                        : topic.priorityScore >= 2
-                          ? 'Média prioridade'
-                          : 'Baixa prioridade'}
+                      {BANDS[topic.band].label}
                     </span>
                   </div>
                 ))}
@@ -629,6 +604,7 @@ export default function SimuladoPage() {
 
           <PrimaryButton
             onClick={handleRestart}
+            disabled={saveStatus === 'saving' || planStatus === 'loading'}
             className="w-full"
           >
             Refazer diagnóstico

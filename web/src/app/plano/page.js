@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 
 import { supabase } from '@/lib/supabase';
+import { evidenceLabel, priorityBand } from '../../../../src/core/priorityEngine.js';
 
 const STATUS_OPTIONS = [
   { value: 'pendente', label: 'Pendente' },
@@ -11,16 +12,11 @@ const STATUS_OPTIONS = [
   { value: 'concluido', label: 'Concluído' }
 ];
 
-function priorityBadge(score) {
-  const num = Number(score ?? 0);
-  if (num >= 3) {
-    return { text: 'Alta prioridade', cls: 'bg-red-100 text-red-900' };
-  }
-  if (num >= 2) {
-    return { text: 'Média prioridade', cls: 'bg-amber-100 text-amber-950' };
-  }
-  return { text: 'Baixa prioridade', cls: 'bg-zinc-200 text-zinc-900' };
-}
+const BADGES = {
+  alta: { text: 'Alta prioridade', cls: 'bg-red-100 text-red-900' },
+  media: { text: 'Média prioridade', cls: 'bg-amber-100 text-amber-950' },
+  baixa: { text: 'Baixa prioridade', cls: 'bg-zinc-200 text-zinc-900' }
+};
 
 export default function PlanoPage() {
   const [items, setItems] = useState([]);
@@ -67,6 +63,7 @@ export default function PlanoPage() {
           id,
           topic_id,
           priority_score,
+          evidence_count,
           status,
           scheduled_week,
           topics (
@@ -77,8 +74,11 @@ export default function PlanoPage() {
         `
         )
         .eq('user_id', user.id)
+        .eq('is_active', true)
         .order('scheduled_week', { ascending: true })
-        .order('priority_score', { ascending: false });
+        .order('priority_score', { ascending: false })
+        .order('evidence_count', { ascending: false })
+        .order('topic_id', { ascending: true });
 
       if (!active) return;
 
@@ -239,7 +239,7 @@ export default function PlanoPage() {
             ) : (
               <div className="space-y-3">
                 {filteredItems.map((item) => {
-                  const badge = priorityBadge(item.priority_score);
+                  const badge = BADGES[priorityBand(Number(item.priority_score))];
                   const topic = Array.isArray(item.topics)
                     ? item.topics[0]
                     : item.topics;
@@ -267,7 +267,8 @@ export default function PlanoPage() {
                         </div>
                         <p className="text-xs text-zinc-600">
                           {topic?.subject ?? 'Área'} • Score{' '}
-                          {Number(item.priority_score ?? 0).toFixed(2)}
+                          {Math.round(Number(item.priority_score))} •{' '}
+                          {evidenceLabel(item.evidence_count)}
                         </p>
                       </div>
 
