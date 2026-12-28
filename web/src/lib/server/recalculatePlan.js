@@ -18,6 +18,8 @@ export async function recalculatePlan(db, userId) {
            questions ( topic_id, difficulty_estimate ) )`
       )
       .eq('user_id', userId)
+      // Diagnóstico aberto ou descartado não entra. question_ids nulo: anterior à P1.2.
+      .or('finished_at.not.is.null,question_ids.is.null')
       .order('started_at', { ascending: false })
       .order('id', { ascending: false })
       .then((r) => unwrap(r, 'Ler tentativas')),
@@ -33,7 +35,7 @@ export async function recalculatePlan(db, userId) {
       .then((r) => unwrap(r, 'Ler meta')),
   ]);
 
-  // Tentativa sem respostas é salvamento que falhou no meio (DT-12): não conta.
+  // Tentativa sem respostas é salvamento antigo que falhou no meio (DT-12): não conta.
   const answered = attemptRows.filter((a) => a.attempt_answers.length > 0);
   if (answered.length === 0) return { priorities: [], plan: null };
 

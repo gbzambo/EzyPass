@@ -1,25 +1,22 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
-import seed from '@/data/questions.json';
 import { requestPlanRecalc } from '@/lib/requestPlanRecalc';
-import { saveDiagnosticAttempt } from '@/lib/saveDiagnostic';
 import {
-  clearSimuladoDraft,
-  loadSimuladoDraft,
-  saveSimuladoDraft
-} from '@/lib/simuladoDraft';
+  clearPendingAnswer,
+  finishSimulado,
+  loadPendingAnswer,
+  savePendingAnswer,
+  sendAnswer,
+  startSimulado
+} from '@/lib/simuladoApi';
 import { evidenceLabel } from '../../../../src/core/priorityEngine.js';
 
 // ============================================
 // EzyPass - Simulado Diagnóstico
 // ============================================
-
-const EXAM_ID = 'e79a1e97-ea7a-40f1-b3bd-37c02ad616c9';
-const QUESTIONS = seed.questions ?? [];
-const TOPICS = seed.topics ?? [];
 
 const CONFIDENCE_OPTIONS = [
   {
@@ -61,39 +58,11 @@ function formatTime(seconds) {
   ].join(':');
 }
 
-// Só o placar desta tentativa. A prioridade vem do servidor (RN-01).
-function calculateResults(questions, answers) {
-  const total = questions.length;
+const percent = (part, total) =>
+  total > 0 ? Math.round((part / total) * 100) : 0;
 
-  const correct = answers.filter((answer) => {
-    const question = questions.find(
-      (item) => item.id === answer.questionId
-    );
-
-    return question?.correct_option === answer.selectedOption;
-  }).length;
-
-  const guesses = answers.filter(
-    (answer) => answer.confidence === 'chute'
-  ).length;
-
-  const guessRate = total > 0
-    ? Math.round((guesses / total) * 100)
-    : 0;
-
-  const accuracy = total > 0
-    ? Math.round((correct / total) * 100)
-    : 0;
-
-  return {
-    total,
-    correct,
-    incorrect: total - correct,
-    accuracy,
-    guesses,
-    guessRate
-  };
-}
+// Recusa definitiva: reenviar a mesma resposta não adianta.
+const isRejected = (err) => [404, 409, 422].includes(err?.status);
 
 // ============================================
 // Componentes auxiliares
@@ -146,10 +115,11 @@ function PrimaryButton({
   );
 }
 
-function SecondaryButton({ children, onClick }) {
+function SecondaryButton({ children, disabled = false, onClick }) {
   return (
     <button
       type="button"
+      disabled={disabled}
       onClick={onClick}
       className="
         rounded-xl
@@ -167,6 +137,20 @@ function SecondaryButton({ children, onClick }) {
   );
 }
 
+function MessageScreen({ title, children, action }) {
+  return (
+    <main className="min-h-screen bg-zinc-100 p-6 text-zinc-950">
+      <div className="mx-auto max-w-3xl">
+        <Card>
+          <h1 className="text-2xl font-bold text-zinc-950">{title}</h1>
+          <p className="mb-6 mt-3 text-zinc-700" role="status">{children}</p>
+          {action}
+        </Card>
+      </div>
+    </main>
+  );
+}
+
 // ============================================
 // Página principal
 // ============================================
@@ -174,23 +158,25 @@ function SecondaryButton({ children, onClick }) {
 export default function SimuladoPage() {
   const router = useRouter();
 
-  const [currentIndex, setCurrentIndex] = useState(0);
+  // 'loading' | 'login' | 'error' | 'running' | 'finishing' | 'finishError' | 'finished'
+  const [phase, setPhase] = useState('loading');
+  const [error, setError] = useState('');
+
+  const [attemptId, setAttemptId] = useState(null);
+  const [questions, setQuestions] = useState([]);
+  const [answeredIds, setAnsweredIds] = useState([]);
   const [selectedOption, setSelectedOption] = useState(null);
   const [confidence, setConfidence] = useState(null);
-  const [answers, setAnswers] = useState([]);
   const [seconds, setSeconds] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
-  const [isFinished, setIsFinished] = useState(false);
-
-  const [startedAt, setStartedAt] = useState(null);
-  const [draftHydrated, setDraftHydrated] = useState(false);
   const [restoredNotice, setRestoredNotice] = useState(false);
 
-  const [saveStatus, setSaveStatus] = useState('idle');
-  const [saveError, setSaveError] = useState('');
-  const [savedAnswersCount, setSavedAnswersCount] = useState(0);
-  const savedAttemptRef = useRef(null);
+  // Resposta confirmada pelo aluno e ainda não pelo servidor.
+  const [pendingAnswer, setPendingAnswer] = useState(null);
+  const [isSending, setIsSending] = useState(false);
+  const [sendError, setSendError] = useState('');
 
+  const [results, setResults] = useState(null);
   const [planStatus, setPlanStatus] = useState('idle');
   const [planError, setPlanError] = useState('');
   const [priorities, setPriorities] = useState([]);
@@ -198,33 +184,83 @@ export default function SimuladoPage() {
   // Tempo líquido da questão atual: a pausa não conta (RN-01).
   const questionTimerRef = useRef({ activeMs: 0, runningSince: null });
 
-  // Hidrata rascunho do localStorage no mount (evita reset no F5)
-  useEffect(() => {
-    const nowIso = new Date().toISOString();
-    const draft = loadSimuladoDraft(EXAM_ID);
-
-    if (draft && draft.answers.length > 0) {
-      const safeIndex = Math.min(
-        Math.max(draft.currentIndex, 0),
-        Math.max(QUESTIONS.length - 1, 0)
-      );
-
-      setStartedAt(draft.startedAt || nowIso);
-      setCurrentIndex(safeIndex);
-      setAnswers(draft.answers);
-      setSeconds(draft.elapsedSeconds);
-      setIsPaused(draft.isPaused);
-      setRestoredNotice(true);
-    } else {
-      setStartedAt((prev) => prev ?? nowIso);
-    }
-
-    setDraftHydrated(true);
+  const fail = useCallback((err) => {
+    setError(err?.message ?? 'Erro inesperado.');
+    setPhase(err?.status === 401 ? 'login' : 'error');
   }, []);
+
+  const finish = useCallback(async (id) => {
+    setPhase('finishing');
+
+    try {
+      const { results: score, priorities: ranked } = await finishSimulado(id);
+      setResults(score);
+      setSeconds(score.seconds);
+      setPriorities(ranked ?? []);
+      setPlanStatus(ranked ? 'ready' : 'error');
+      setPlanError(ranked ? '' : 'o servidor não respondeu.');
+      setPhase('finished');
+    } catch (err) {
+      fail(err);
+      // O servidor pode ter fechado e só a resposta se perdeu: repetir o fechamento
+      // devolve o mesmo placar, enquanto reabrir criaria outro diagnóstico.
+      if (err?.status !== 401 && !isRejected(err)) setPhase('finishError');
+    }
+  }, [fail]);
+
+  // Abre ou retoma a tentativa. As questões e o que já foi respondido vêm do servidor,
+  // por isso a retomada funciona em qualquer aparelho.
+  const open = useCallback(async (discardAttemptId) => {
+    try {
+      const attempt = await startSimulado(discardAttemptId);
+      let answered = attempt.answeredIds;
+
+      const pending = attempt.attemptId && loadPendingAnswer(attempt.attemptId);
+      if (pending) {
+        try {
+          ({ answeredIds: answered } = await sendAnswer(pending));
+        } catch (err) {
+          if (!isRejected(err)) throw err;
+        }
+        clearPendingAnswer(attempt.attemptId);
+      }
+
+      questionTimerRef.current = { activeMs: 0, runningSince: null };
+      setAttemptId(attempt.attemptId);
+      setQuestions(attempt.questions);
+      setAnsweredIds(answered);
+      setSeconds(attempt.elapsedSeconds);
+      setSelectedOption(null);
+      setConfidence(null);
+      setIsPaused(false);
+      setPendingAnswer(null);
+      setSendError('');
+      setRestoredNotice(answered.length > 0);
+
+      if (attempt.questions.length > 0 && attempt.questions.every((q) => answered.includes(q.id))) {
+        await finish(attempt.attemptId);
+      } else {
+        setPhase('running');
+      }
+    } catch (err) {
+      fail(err);
+    }
+  }, [fail, finish]);
+
+  useEffect(() => {
+    // O estado inicial já é 'loading'; open só muda o estado depois da resposta do servidor.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    open();
+  }, [open]);
+
+  const totalQuestions = questions.length;
+  const question = questions.find((q) => !answeredIds.includes(q.id));
+  const currentIndex = question ? questions.indexOf(question) : 0;
+  const isClockRunning = phase === 'running' && Boolean(question) && !isPaused && !pendingAnswer;
 
   // Cronômetro efetivo
   useEffect(() => {
-    if (!draftHydrated || isPaused || isFinished) return;
+    if (!isClockRunning) return;
 
     const timer = questionTimerRef.current;
     timer.runningSince = Date.now();
@@ -238,32 +274,7 @@ export default function SimuladoPage() {
       timer.activeMs += Date.now() - timer.runningSince;
       timer.runningSince = null;
     };
-  }, [draftHydrated, isPaused, isFinished]);
-
-  // Auto-save do rascunho no localStorage
-  useEffect(() => {
-    if (!draftHydrated || isFinished) return;
-
-    saveSimuladoDraft(EXAM_ID, {
-      startedAt,
-      currentIndex,
-      answers,
-      elapsedSeconds: seconds,
-      isPaused,
-      completed: false
-    });
-  }, [
-    draftHydrated,
-    isFinished,
-    startedAt,
-    currentIndex,
-    answers,
-    seconds,
-    isPaused
-  ]);
-
-  const totalQuestions = QUESTIONS.length;
-  const question = QUESTIONS[currentIndex];
+  }, [isClockRunning]);
 
   const progress = totalQuestions > 0
     ? ((currentIndex + 1) / totalQuestions) * 100
@@ -272,15 +283,10 @@ export default function SimuladoPage() {
   const canAdvance =
     selectedOption !== null &&
     confidence !== null &&
-    !isPaused;
+    !isPaused &&
+    !isSending;
 
-  const results = useMemo(() => {
-    if (!isFinished) return null;
-
-    return calculateResults(QUESTIONS, answers);
-  }, [answers, isFinished]);
-
-  // Prioridades e plano: calculados e gravados no servidor a partir das respostas salvas.
+  // Repete só o plano: a tentativa já está fechada no servidor.
   async function refreshPlan() {
     setPlanStatus('loading');
     setPlanError('');
@@ -295,126 +301,107 @@ export default function SimuladoPage() {
     }
   }
 
-  // Salva diagnóstico no Supabase ao finalizar
-  useEffect(() => {
-    if (!isFinished || !results) return;
-    if (savedAttemptRef.current) return;
-
-    savedAttemptRef.current = 'in_flight';
-    setSaveStatus('saving');
-    setSaveError('');
-
-    const finishedAt = new Date().toISOString();
-    const effectiveStartedAt = startedAt ?? finishedAt;
-
-    saveDiagnosticAttempt({
-      examId: EXAM_ID,
-      startedAt: effectiveStartedAt,
-      finishedAt,
-      questions: QUESTIONS,
-      answers
-    })
-      .then((res) => {
-        if (res?.ok) {
-          savedAttemptRef.current = res.attemptId ?? 'saved';
-          setSavedAnswersCount(res.savedAnswersCount ?? 0);
-          setSaveStatus('saved');
-          clearSimuladoDraft(EXAM_ID);
-          refreshPlan();
-        } else {
-          savedAttemptRef.current = null;
-          setSaveStatus('error');
-          setSaveError(res?.error ?? 'Não foi possível salvar o diagnóstico.');
-        }
-      })
-      .catch((err) => {
-        savedAttemptRef.current = null;
-        setSaveStatus('error');
-        setSaveError(err?.message ?? 'Erro inesperado ao salvar.');
-      });
-  }, [isFinished, results, startedAt, answers]);
-
-  function resetQuestionTimer() {
-    questionTimerRef.current.activeMs = 0;
-    questionTimerRef.current.runningSince = Date.now();
-  }
-
-  function handleNext() {
+  async function handleNext() {
     if (!canAdvance || !question) return;
 
-    const now = Date.now();
-    const { activeMs, runningSince } = questionTimerRef.current;
-    const timeSpentSeconds = Math.max(
-      0,
-      Math.round((activeMs + (now - (runningSince ?? now))) / 1000)
-    );
+    // Ao tentar de novo, reenvia exatamente a mesma resposta e o mesmo tempo.
+    let answer = pendingAnswer;
+    if (!answer) {
+      const now = Date.now();
+      const { activeMs, runningSince } = questionTimerRef.current;
+      answer = {
+        attemptId,
+        questionId: question.id,
+        selectedOption,
+        confidence,
+        timeSpentSeconds: Math.max(
+          0,
+          Math.round((activeMs + (now - (runningSince ?? now))) / 1000)
+        )
+      };
+      savePendingAnswer(answer);
+      setPendingAnswer(answer);
+    }
 
-    const answer = {
-      questionId: question.id,
-      topicId: question.topic_id,
-      selectedOption,
-      confidence,
-      timeSpentSeconds
-    };
+    setIsSending(true);
+    setSendError('');
 
-    const updatedAnswers = [...answers, answer];
+    try {
+      const { answeredIds: answered } = await sendAnswer(answer);
+      clearPendingAnswer(attemptId);
+      questionTimerRef.current.activeMs = 0;
+      setAnsweredIds(answered);
+      setPendingAnswer(null);
+      setSelectedOption(null);
+      setConfidence(null);
+      setRestoredNotice(false);
 
-    setAnswers(updatedAnswers);
-    setSelectedOption(null);
-    setConfidence(null);
-    setRestoredNotice(false);
-    resetQuestionTimer();
-
-    if (currentIndex + 1 >= totalQuestions) {
-      setIsFinished(true);
-    } else {
-      setCurrentIndex((previous) => previous + 1);
+      if (questions.every((q) => answered.includes(q.id))) await finish(attemptId);
+    } catch (err) {
+      if (isRejected(err)) {
+        // Encerrada ou reiniciada em outro aparelho: mostra o que está valendo agora.
+        clearPendingAnswer(attemptId);
+        reopen();
+      } else if (err?.status === 401) {
+        fail(err);
+      } else {
+        setSendError(err?.message ?? 'Erro inesperado.');
+      }
+    } finally {
+      setIsSending(false);
     }
   }
 
-  function handleRestart() {
-    const now = new Date().toISOString();
-    clearSimuladoDraft(EXAM_ID);
-    savedAttemptRef.current = null;
-    setStartedAt(now);
-    resetQuestionTimer();
-    setRestoredNotice(false);
-    setSaveStatus('idle');
-    setSaveError('');
-    setSavedAnswersCount(0);
-    setPlanStatus('idle');
-    setPlanError('');
-    setPriorities([]);
-    setCurrentIndex(0);
-    setSelectedOption(null);
-    setConfidence(null);
-    setAnswers([]);
-    setSeconds(0);
-    setIsPaused(false);
-    setIsFinished(false);
+  function reopen(discardAttemptId) {
+    if (discardAttemptId) clearPendingAnswer(discardAttemptId);
+    setPhase('loading');
+    open(discardAttemptId);
   }
 
-  if (totalQuestions === 0 || !question) {
+  if (phase === 'loading' || phase === 'finishing') {
     return (
-      <main className="min-h-screen bg-zinc-100 p-6 text-zinc-950">
-        <div className="mx-auto max-w-3xl">
-          <Card>
-            <h1 className="text-2xl font-bold text-zinc-950">
-              Simulado indisponível
-            </h1>
-
-            <p className="mt-3 text-zinc-700">
-              Nenhuma questão foi encontrada no banco de questões.
-            </p>
-          </Card>
-        </div>
-      </main>
+      <MessageScreen title={phase === 'loading' ? 'Preparando seu simulado...' : 'Fechando seu diagnóstico...'}>
+        {phase === 'loading'
+          ? 'Buscando as questões e o que você já respondeu.'
+          : 'Corrigindo as respostas e montando suas prioridades.'}
+      </MessageScreen>
     );
   }
 
-  if (isFinished && results) {
-    const isAuthError = /não autenticado/i.test(saveError);
+  if (phase === 'login') {
+    return (
+      <MessageScreen
+        title="Entre para fazer o simulado"
+        action={
+          <PrimaryButton onClick={() => router.push('/login?next=/simulado')}>
+            Fazer login
+          </PrimaryButton>
+        }
+      >
+        Suas respostas ficam salvas na sua conta e você pode continuar em
+        outro aparelho.
+      </MessageScreen>
+    );
+  }
 
+  if (phase === 'error' || phase === 'finishError') {
+    return (
+      <MessageScreen
+        title="Não foi possível continuar"
+        action={
+          <PrimaryButton
+            onClick={() => (phase === 'finishError' ? finish(attemptId) : reopen())}
+          >
+            Tentar de novo
+          </PrimaryButton>
+        }
+      >
+        {error} O que você já respondeu continua salvo.
+      </MessageScreen>
+    );
+  }
+
+  if (phase === 'finished') {
     return (
       <main className="min-h-screen bg-zinc-100 px-4 py-10 text-zinc-950">
         <div className="mx-auto max-w-4xl space-y-8">
@@ -433,44 +420,18 @@ export default function SimuladoPage() {
             </p>
           </header>
 
-          {saveStatus === 'saving' && (
-            <div className="rounded-xl border border-zinc-300 bg-white px-4 py-3 text-sm text-zinc-700">
-              Salvando diagnóstico no seu histórico...
-            </div>
-          )}
-
-          {saveStatus === 'saved' && (
-            <div className="flex flex-col gap-3 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-950 sm:flex-row sm:items-center sm:justify-between">
-              <span>
-                Diagnóstico salvo ({savedAnswersCount} respostas).
-              </span>
-              <button
-                type="button"
-                onClick={() => router.push('/dashboard')}
-                className="rounded-lg bg-zinc-950 px-4 py-2 text-xs font-semibold text-white hover:bg-zinc-800"
-              >
-                Ir para o dashboard
-              </button>
-            </div>
-          )}
-
-          {saveStatus === 'error' && (
-            <div className="flex flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 sm:flex-row sm:items-center sm:justify-between">
-              <span>
-                Não foi possível salvar no banco: {saveError}
-                {isAuthError ? ' Seu progresso ficou salvo neste navegador.' : ''}
-              </span>
-              {isAuthError && (
-                <button
-                  type="button"
-                  onClick={() => router.push('/login?next=/simulado')}
-                  className="rounded-lg bg-zinc-950 px-4 py-2 text-xs font-semibold text-white hover:bg-zinc-800"
-                >
-                  Fazer login
-                </button>
-              )}
-            </div>
-          )}
+          <div className="flex flex-col gap-3 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-950 sm:flex-row sm:items-center sm:justify-between">
+            <span>
+              Diagnóstico salvo ({results.total} respostas).
+            </span>
+            <button
+              type="button"
+              onClick={() => router.push('/dashboard')}
+              className="rounded-lg bg-zinc-950 px-4 py-2 text-xs font-semibold text-white hover:bg-zinc-800"
+            >
+              Ir para o dashboard
+            </button>
+          </div>
 
           <section className="grid gap-4 sm:grid-cols-3">
             <Card>
@@ -492,7 +453,7 @@ export default function SimuladoPage() {
               </p>
 
               <p className="mt-2 text-4xl font-bold text-zinc-950">
-                {results.accuracy}%
+                {percent(results.correct, results.total)}%
               </p>
             </Card>
 
@@ -502,7 +463,7 @@ export default function SimuladoPage() {
               </p>
 
               <p className="mt-2 text-4xl font-bold text-zinc-950">
-                {results.guessRate}%
+                {percent(results.guesses, results.total)}%
               </p>
             </Card>
           </section>
@@ -530,9 +491,7 @@ export default function SimuladoPage() {
               </div>
             ) : planStatus !== 'ready' ? (
               <p className="text-sm text-zinc-600">
-                {saveStatus === 'error'
-                  ? 'As prioridades aparecem depois que o diagnóstico for salvo.'
-                  : 'Calculando suas prioridades...'}
+                Calculando suas prioridades...
               </p>
             ) : priorities.length === 0 ? (
               <p className="text-sm text-zinc-600">
@@ -603,14 +562,22 @@ export default function SimuladoPage() {
           </Card>
 
           <PrimaryButton
-            onClick={handleRestart}
-            disabled={saveStatus === 'saving' || planStatus === 'loading'}
+            onClick={() => reopen()}
+            disabled={planStatus === 'loading'}
             className="w-full"
           >
             Refazer diagnóstico
           </PrimaryButton>
         </div>
       </main>
+    );
+  }
+
+  if (!question) {
+    return (
+      <MessageScreen title="Simulado indisponível">
+        Nenhuma questão foi encontrada no banco de questões.
+      </MessageScreen>
     );
   }
 
@@ -645,12 +612,13 @@ export default function SimuladoPage() {
         {restoredNotice && (
           <div className="flex flex-col gap-2 rounded-xl border border-zinc-300 bg-white px-4 py-3 text-sm text-zinc-700 sm:flex-row sm:items-center sm:justify-between">
             <span>
-              Rascunho restaurado: você já respondeu {answers.length} de{' '}
-              {totalQuestions} questões.
+              Continuando de onde você parou: {answeredIds.length} de{' '}
+              {totalQuestions} questões respondidas.
             </span>
             <button
               type="button"
-              onClick={handleRestart}
+              onClick={() => reopen(attemptId)}
+              disabled={Boolean(pendingAnswer)}
               className="text-left font-semibold text-zinc-950 underline hover:text-zinc-700 sm:text-right"
             >
               Reiniciar do zero
@@ -685,6 +653,7 @@ export default function SimuladoPage() {
           </span>
 
           <SecondaryButton
+            disabled={Boolean(pendingAnswer)}
             onClick={() => setIsPaused((previous) => !previous)}
           >
             {isPaused ? 'Retomar' : 'Pausar'}
@@ -692,7 +661,7 @@ export default function SimuladoPage() {
         </div>
 
         <fieldset
-          disabled={isPaused}
+          disabled={isPaused || Boolean(pendingAnswer)}
           className={isPaused ? 'opacity-60' : ''}
         >
           <Card>
@@ -714,9 +683,7 @@ export default function SimuladoPage() {
                   font-semibold text-zinc-900
                 "
               >
-                {TOPICS.find(
-                  (topic) => topic.id === question.topic_id
-                )?.name ?? 'Conteúdo geral'}
+                {question.topic ?? 'Conteúdo geral'}
               </span>
 
               <span
@@ -726,9 +693,9 @@ export default function SimuladoPage() {
                   font-semibold text-zinc-900
                 "
               >
-                {question.difficulty_estimate === 'easy'
+                {question.difficulty === 'easy'
                   ? 'Fácil'
-                  : question.difficulty_estimate === 'medium'
+                  : question.difficulty === 'medium'
                     ? 'Médio'
                     : 'Difícil'}
               </span>
@@ -744,7 +711,7 @@ export default function SimuladoPage() {
               className="space-y-3"
             >
               {OPTION_LETTERS.map((letter) => {
-                const option = question.options_json?.[letter];
+                const option = question.options?.[letter];
 
                 if (option === undefined) return null;
 
@@ -862,6 +829,13 @@ export default function SimuladoPage() {
           </Card>
         </fieldset>
 
+        {sendError && (
+          <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+            Sua resposta ainda não chegou ao servidor: {sendError} Ela ficou
+            guardada neste aparelho.
+          </div>
+        )}
+
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-sm font-medium text-zinc-700">
             {!selectedOption
@@ -875,9 +849,13 @@ export default function SimuladoPage() {
             onClick={handleNext}
             disabled={!canAdvance}
           >
-            {currentIndex + 1 === totalQuestions
-              ? 'Finalizar diagnóstico'
-              : 'Próxima questão'}
+            {isSending
+              ? 'Salvando...'
+              : sendError
+                ? 'Tentar de novo'
+                : answeredIds.length + 1 === totalQuestions
+                  ? 'Finalizar diagnóstico'
+                  : 'Próxima questão'}
           </PrimaryButton>
         </div>
 

@@ -1,0 +1,173 @@
+coluna | attempt_answers | attempt_id | uuid not null
+coluna | attempt_answers | confidence | text
+coluna | attempt_answers | error_reason_tag | text
+coluna | attempt_answers | id | uuid not null default gen_random_uuid()
+coluna | attempt_answers | is_correct | boolean
+coluna | attempt_answers | question_id | uuid not null
+coluna | attempt_answers | selected_option | text
+coluna | attempt_answers | time_spent_seconds | integer
+coluna | attempt_answers | user_note | text
+coluna | attempts | exam_id | uuid
+coluna | attempts | finished_at | timestamp with time zone
+coluna | attempts | id | uuid not null default gen_random_uuid()
+coluna | attempts | mode | text not null
+coluna | attempts | started_at | timestamp with time zone not null default now()
+coluna | attempts | user_id | uuid not null
+coluna | exam_profiles | category | text not null
+coluna | exam_profiles | id | uuid not null default gen_random_uuid()
+coluna | exam_profiles | name | text not null
+coluna | exam_profiles | scoring_model | text not null
+coluna | exam_profiles | subject_weights | jsonb not null default '{}'::jsonb
+coluna | exam_profiles | target_seconds_per_question | integer
+coluna | goal_profiles | admission_route | text not null
+coluna | goal_profiles | area_weights | jsonb not null
+coluna | goal_profiles | campus | text
+coluna | goal_profiles | competition_tier | text
+coluna | goal_profiles | course | text not null
+coluna | goal_profiles | cutoff_score | numeric
+coluna | goal_profiles | cutoff_stage | text
+coluna | goal_profiles | cutoff_year | integer
+coluna | goal_profiles | exam_id | uuid not null
+coluna | goal_profiles | id | uuid not null default gen_random_uuid()
+coluna | goal_profiles | institution | text not null
+coluna | goal_profiles | keywords | ARRAY not null default '{}'::text[]
+coluna | goal_profiles | min_scores | jsonb not null default '{}'::jsonb
+coluna | goal_profiles | quota_modality | text not null default 'AC'::text
+coluna | goal_profiles | source_url | text not null
+coluna | goal_profiles | verified_at | date not null
+coluna | profiles | competition_tier | text
+coluna | profiles | created_at | timestamp with time zone not null default now()
+coluna | profiles | exam_target_id | uuid
+coluna | profiles | goal_id | uuid
+coluna | profiles | hours_per_week | integer
+coluna | profiles | id | uuid not null default gen_random_uuid()
+coluna | profiles | plan | text not null default 'free'::text
+coluna | profiles | plan_expires_at | timestamp with time zone
+coluna | profiles | target_course | text
+coluna | profiles | user_id | uuid not null
+coluna | profiles | weekly_questions_used | integer not null default 0
+coluna | profiles | weekly_reset_at | timestamp with time zone
+coluna | questions | correct_option | text not null
+coluna | questions | difficulty_estimate | text
+coluna | questions | exam_id | uuid not null
+coluna | questions | id | uuid not null default gen_random_uuid()
+coluna | questions | options_json | jsonb not null
+coluna | questions | statement | text not null
+coluna | questions | topic_id | uuid
+coluna | questions | year | integer
+coluna | study_plan_items | completed_at | timestamp with time zone
+coluna | study_plan_items | created_at | timestamp with time zone not null default now()
+coluna | study_plan_items | evidence_count | integer not null default 0
+coluna | study_plan_items | id | uuid not null default gen_random_uuid()
+coluna | study_plan_items | is_active | boolean not null default true
+coluna | study_plan_items | priority_score | numeric not null default 0
+coluna | study_plan_items | reason | text
+coluna | study_plan_items | scheduled_week | integer
+coluna | study_plan_items | source_attempt_id | uuid
+coluna | study_plan_items | status | text not null default 'pendente'::text
+coluna | study_plan_items | topic_id | uuid not null
+coluna | study_plan_items | user_id | uuid not null
+coluna | topic_resources | channel_name | text
+coluna | topic_resources | duration_minutes | integer
+coluna | topic_resources | id | uuid not null default gen_random_uuid()
+coluna | topic_resources | title | text not null
+coluna | topic_resources | topic_id | uuid not null
+coluna | topic_resources | youtube_url | text
+coluna | topics | exam_weight | numeric not null default 1.0
+coluna | topics | id | uuid not null default gen_random_uuid()
+coluna | topics | subject | text not null
+coluna | topics | subtopic | text not null
+constraint | attempt_answers | attempt_answers_attempt_id_fkey | FOREIGN KEY (attempt_id) REFERENCES attempts(id) ON DELETE CASCADE
+constraint | attempt_answers | attempt_answers_attempt_id_question_id_key | UNIQUE (attempt_id, question_id)
+constraint | attempt_answers | attempt_answers_confidence_check | CHECK ((confidence = ANY (ARRAY['conviccao'::text, 'chute'::text, 'nao_sabia'::text])))
+constraint | attempt_answers | attempt_answers_pkey | PRIMARY KEY (id)
+constraint | attempt_answers | attempt_answers_question_id_fkey | FOREIGN KEY (question_id) REFERENCES questions(id) ON DELETE CASCADE
+constraint | attempts | attempts_exam_id_fkey | FOREIGN KEY (exam_id) REFERENCES exam_profiles(id) ON DELETE SET NULL
+constraint | attempts | attempts_mode_check | CHECK ((mode = ANY (ARRAY['diagnostico'::text, 'prova_anterior'::text, 'reforco'::text])))
+constraint | attempts | attempts_pkey | PRIMARY KEY (id)
+constraint | attempts | attempts_user_id_fkey | FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE
+constraint | exam_profiles | exam_profiles_pkey | PRIMARY KEY (id)
+constraint | goal_profiles | goal_profiles_competition_tier_check | CHECK ((competition_tier = ANY (ARRAY['moderate'::text, 'high'::text, 'ultra_high'::text])))
+constraint | goal_profiles | goal_profiles_exam_id_fkey | FOREIGN KEY (exam_id) REFERENCES exam_profiles(id) ON DELETE CASCADE
+constraint | goal_profiles | goal_profiles_pkey | PRIMARY KEY (id)
+constraint | profiles | profiles_competition_tier_check | CHECK ((competition_tier = ANY (ARRAY['moderate'::text, 'high'::text, 'ultra_high'::text])))
+constraint | profiles | profiles_exam_target_id_fkey | FOREIGN KEY (exam_target_id) REFERENCES exam_profiles(id) ON DELETE SET NULL
+constraint | profiles | profiles_goal_id_fkey | FOREIGN KEY (goal_id) REFERENCES goal_profiles(id) ON DELETE SET NULL
+constraint | profiles | profiles_hours_per_week_check | CHECK ((hours_per_week >= 0))
+constraint | profiles | profiles_pkey | PRIMARY KEY (id)
+constraint | profiles | profiles_plan_check | CHECK ((plan = ANY (ARRAY['free'::text, 'pro'::text])))
+constraint | profiles | profiles_user_id_fkey | FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE
+constraint | profiles | profiles_user_id_key | UNIQUE (user_id)
+constraint | questions | questions_difficulty_estimate_check | CHECK ((difficulty_estimate = ANY (ARRAY['easy'::text, 'medium'::text, 'hard'::text])))
+constraint | questions | questions_exam_id_fkey | FOREIGN KEY (exam_id) REFERENCES exam_profiles(id) ON DELETE CASCADE
+constraint | questions | questions_pkey | PRIMARY KEY (id)
+constraint | questions | questions_topic_id_fkey | FOREIGN KEY (topic_id) REFERENCES topics(id) ON DELETE SET NULL
+constraint | study_plan_items | study_plan_items_pkey | PRIMARY KEY (id)
+constraint | study_plan_items | study_plan_items_source_attempt_id_fkey | FOREIGN KEY (source_attempt_id) REFERENCES attempts(id) ON DELETE SET NULL
+constraint | study_plan_items | study_plan_items_status_check | CHECK ((status = ANY (ARRAY['pendente'::text, 'em_andamento'::text, 'concluido'::text])))
+constraint | study_plan_items | study_plan_items_topic_id_fkey | FOREIGN KEY (topic_id) REFERENCES topics(id) ON DELETE CASCADE
+constraint | study_plan_items | study_plan_items_user_id_fkey | FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE
+constraint | topic_resources | topic_resources_pkey | PRIMARY KEY (id)
+constraint | topic_resources | topic_resources_topic_id_fkey | FOREIGN KEY (topic_id) REFERENCES topics(id) ON DELETE CASCADE
+constraint | topics | topics_pkey | PRIMARY KEY (id)
+funcao | - | apply_study_plan | p_user_id uuid, p_attempt_id uuid, p_items jsonb, p_topics_per_week integer
+funcao | - | guard_profile_billing | 
+grant | attempt_answers | authenticated | INSERT, SELECT, UPDATE
+grant | attempt_answers | service_role | REFERENCES, SELECT, TRIGGER, TRUNCATE
+grant | attempts | authenticated | INSERT, SELECT
+grant | attempts | service_role | REFERENCES, SELECT, TRIGGER, TRUNCATE
+grant | exam_profiles | authenticated | SELECT
+grant | exam_profiles | service_role | REFERENCES, SELECT, TRIGGER, TRUNCATE
+grant | goal_profiles | anon | SELECT
+grant | goal_profiles | authenticated | REFERENCES, SELECT, TRIGGER, TRUNCATE
+grant | goal_profiles | service_role | REFERENCES, SELECT, TRIGGER, TRUNCATE
+grant | profiles | authenticated | INSERT, SELECT, UPDATE
+grant | profiles | service_role | REFERENCES, SELECT, TRIGGER, TRUNCATE
+grant | questions | authenticated | SELECT
+grant | questions | service_role | REFERENCES, SELECT, TRIGGER, TRUNCATE
+grant | study_plan_items | authenticated | SELECT
+grant | study_plan_items | service_role | INSERT, REFERENCES, SELECT, TRIGGER, TRUNCATE, UPDATE
+grant | topic_resources | authenticated | SELECT
+grant | topic_resources | service_role | REFERENCES, TRIGGER, TRUNCATE
+grant | topics | authenticated | SELECT
+grant | topics | service_role | REFERENCES, SELECT, TRIGGER, TRUNCATE
+grant_coluna | study_plan_items | authenticated.status | UPDATE
+indice | attempt_answers | attempt_answers_attempt_id_idx | CREATE INDEX attempt_answers_attempt_id_idx ON public.attempt_answers USING btree (attempt_id)
+indice | attempt_answers | attempt_answers_attempt_id_question_id_key | CREATE UNIQUE INDEX attempt_answers_attempt_id_question_id_key ON public.attempt_answers USING btree (attempt_id, question_id)
+indice | attempt_answers | attempt_answers_pkey | CREATE UNIQUE INDEX attempt_answers_pkey ON public.attempt_answers USING btree (id)
+indice | attempts | attempts_pkey | CREATE UNIQUE INDEX attempts_pkey ON public.attempts USING btree (id)
+indice | attempts | attempts_user_id_idx | CREATE INDEX attempts_user_id_idx ON public.attempts USING btree (user_id)
+indice | exam_profiles | exam_profiles_pkey | CREATE UNIQUE INDEX exam_profiles_pkey ON public.exam_profiles USING btree (id)
+indice | goal_profiles | goal_profiles_pkey | CREATE UNIQUE INDEX goal_profiles_pkey ON public.goal_profiles USING btree (id)
+indice | profiles | profiles_pkey | CREATE UNIQUE INDEX profiles_pkey ON public.profiles USING btree (id)
+indice | profiles | profiles_user_id_key | CREATE UNIQUE INDEX profiles_user_id_key ON public.profiles USING btree (user_id)
+indice | questions | questions_exam_id_topic_id_idx | CREATE INDEX questions_exam_id_topic_id_idx ON public.questions USING btree (exam_id, topic_id)
+indice | questions | questions_pkey | CREATE UNIQUE INDEX questions_pkey ON public.questions USING btree (id)
+indice | study_plan_items | study_plan_items_pkey | CREATE UNIQUE INDEX study_plan_items_pkey ON public.study_plan_items USING btree (id)
+indice | study_plan_items | study_plan_items_user_id_scheduled_week_idx | CREATE INDEX study_plan_items_user_id_scheduled_week_idx ON public.study_plan_items USING btree (user_id, scheduled_week)
+indice | study_plan_items | study_plan_one_active_per_topic | CREATE UNIQUE INDEX study_plan_one_active_per_topic ON public.study_plan_items USING btree (user_id, topic_id) WHERE is_active
+indice | topic_resources | topic_resources_pkey | CREATE UNIQUE INDEX topic_resources_pkey ON public.topic_resources USING btree (id)
+indice | topics | topics_pkey | CREATE UNIQUE INDEX topics_pkey ON public.topics USING btree (id)
+policy | attempt_answers | attempt_answers_all_own | ALL | {authenticated} | using (EXISTS ( SELECT 1 FROM attempts a WHERE ((a.id = attempt_answers.attempt_id) AND (a.user_id = auth.uid())))) | check (EXISTS ( SELECT 1 FROM attempts a WHERE ((a.id = attempt_answers.attempt_id) AND (a.user_id = auth.uid()))))
+policy | attempts | attempts_all_own | ALL | {authenticated} | using (user_id = auth.uid()) | check (user_id = auth.uid())
+policy | exam_profiles | catalog_read | SELECT | {authenticated} | using true
+policy | goal_profiles | catalog_read | SELECT | {anon,authenticated} | using true
+policy | profiles | profiles_insert_own | INSERT | {authenticated} | check (user_id = auth.uid())
+policy | profiles | profiles_select_own | SELECT | {authenticated} | using (user_id = auth.uid())
+policy | profiles | profiles_update_own | UPDATE | {authenticated} | using (user_id = auth.uid()) | check (user_id = auth.uid())
+policy | questions | catalog_read | SELECT | {authenticated} | using true
+policy | questions | questions_select_public | SELECT | {anon,authenticated} | using true
+policy | study_plan_items | study_plan_items_all_own | ALL | {authenticated} | using (user_id = auth.uid()) | check (user_id = auth.uid())
+policy | topic_resources | catalog_read | SELECT | {authenticated} | using true
+policy | topics | catalog_read | SELECT | {authenticated} | using true
+rls | attempt_answers | ativo | true
+rls | attempts | ativo | true
+rls | exam_profiles | ativo | true
+rls | goal_profiles | ativo | true
+rls | profiles | ativo | true
+rls | questions | ativo | true
+rls | study_plan_items | ativo | true
+rls | topic_resources | ativo | true
+rls | topics | ativo | true
+trigger | profiles | trg_guard_profile_billing | BEFORE INSERT
+trigger | profiles | trg_guard_profile_billing | BEFORE UPDATE

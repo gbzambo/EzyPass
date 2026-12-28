@@ -67,6 +67,7 @@ export default function DashboardPage() {
         .from('attempts')
         .select('id, started_at, finished_at')
         .eq('user_id', user.id)
+        .not('finished_at', 'is', null)
         .order('started_at', { ascending: false })
         .limit(5);
 
