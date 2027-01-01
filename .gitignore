@@ -4,3 +4,7 @@ ezypass.zip
 .DS_Store
 node_modules/
 .next/
+
+# notas locais
+docs/prompts.md
+docs/estado.md
