@@ -2,9 +2,10 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 
-import { A, B, EXAM, LAST_MIGRATION, aluno, criarBanco, repoRoot, rodarMigration, servidor, visitante } from './bancoLocal.js';
+import { A, B, EXAM, aluno, criarBanco, repoRoot, rodarMigration, semSessao, servidor } from './bancoLocal.js';
 
 const PARTE_1 = '20261228000000_p12_gabarito_e_respostas.sql';
+const PARTE_2 = '20261228000001_p12_fecha_escrita_do_cliente.sql';
 
 const abrir = async (pg, user, descartar = null) =>
   (await servidor(pg, `select public.start_diagnostic($1, $2, $3) as id`, [user, EXAM, descartar]))[0].id;
@@ -49,8 +50,8 @@ describe('dois alunos, com as duas migrations', () => {
 
   it('ninguém lê o gabarito', async () => {
     await negado(aluno(pg, A, `select * from public.question_keys`));
-    await negado(visitante(pg, `select * from public.question_keys`));
-    await negado(visitante(pg, `select id from public.questions`));
+    await negado(semSessao(pg, `select * from public.question_keys`));
+    await negado(semSessao(pg, `select id from public.questions`));
     await expect(aluno(pg, A, `select correct_option from public.questions`)).rejects.toThrow();
   });
 
@@ -176,7 +177,7 @@ describe('migrations', () => {
     const before = await snapshot();
     expect(before).toHaveLength(10);
     await rodarMigration(pg, PARTE_1);
-    await rodarMigration(pg, LAST_MIGRATION);
+    await rodarMigration(pg, PARTE_2);
     expect(await snapshot()).toEqual(before);
     await negado(aluno(pg, A, `delete from public.attempts`));
   });

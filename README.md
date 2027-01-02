@@ -20,7 +20,7 @@ SaaS de estudos para o ENEM que mostra ao aluno **o que estudar primeiro**. Em v
 - **Gravação segura.** Cada resposta é salva individualmente, e repetir o envio não duplica nem altera o que já foi gravado.
 - **Isolamento por aluno.** Row Level Security protege as leituras feitas pelo cliente. Nas rotas da API, o usuário vem do token, nunca do corpo da requisição.
 - **Motor de prioridade testável.** O cálculo é feito por funções puras, sem banco nem relógio, em `src/core/`.
-- **61 testes automatizados.** Os testes de banco aplicam as migrations em um Postgres em memória (PGlite) e simulam dois alunos para verificar o controle de acesso.
+- **84 testes automatizados.** Os testes de banco aplicam as migrations em um Postgres em memória (PGlite) e simulam dois alunos e um visitante anônimo para verificar o controle de acesso.
 
 ## Stack
 
@@ -41,6 +41,7 @@ Todas as rotas exigem o token do usuário no cabeçalho `Authorization`.
 | `POST /api/simulado/resposta` | Corrige e grava uma resposta |
 | `POST /api/simulado/concluir` | Fecha o simulado e recalcula o plano |
 | `POST /api/plano/recalcular` | Recalcula o plano de estudos |
+| `POST /api/conta/levar-diagnostico` | Passa o diagnóstico do visitante para uma conta que já existe |
 
 ## Estrutura
 
@@ -68,6 +69,7 @@ Crie o arquivo `web/.env.local`:
 NEXT_PUBLIC_SUPABASE_URL=
 NEXT_PUBLIC_SUPABASE_ANON_KEY=
 SUPABASE_SERVICE_ROLE_KEY=   # só no servidor, nunca exponha
+NEXT_PUBLIC_TURNSTILE_SITE_KEY=   # opcional: captcha
 ```
 
 ```bash

@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 
+import { SalvarPlano } from '@/components/SalvarPlano';
 import { supabase } from '@/lib/supabase';
 import { evidenceLabel, priorityBand } from '../../../../src/core/priorityEngine.js';
 
@@ -23,6 +24,7 @@ export default function PlanoPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [userEmail, setUserEmail] = useState('');
+  const [isVisitor, setIsVisitor] = useState(false);
   const [updatingId, setUpdatingId] = useState(null);
   const [weekFilter, setWeekFilter] = useState('all');
 
@@ -55,6 +57,7 @@ export default function PlanoPage() {
       }
 
       setUserEmail(user.email ?? '');
+      setIsVisitor(Boolean(user.is_anonymous));
 
       const { data, error: queryError } = await supabase
         .from('study_plan_items')
@@ -164,6 +167,8 @@ export default function PlanoPage() {
           </div>
         </header>
 
+        {!loading && isVisitor && items.length > 0 && <SalvarPlano />}
+
         {!loading && !error && (
           <section className="grid gap-4 sm:grid-cols-3">
             <div className="rounded-2xl border border-zinc-300 bg-white p-5">
@@ -185,7 +190,7 @@ export default function PlanoPage() {
           <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
             {error}{' '}
             {error.includes('login') && (
-              <Link href="/login" className="ml-2 font-semibold underline">
+              <Link href="/login?next=/plano" className="ml-2 font-semibold underline">
                 Ir para /login
               </Link>
             )}

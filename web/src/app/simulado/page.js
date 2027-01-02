@@ -1,8 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
+import { Captcha, captchaEnabled } from '@/components/Captcha';
+import { SalvarPlano } from '@/components/SalvarPlano';
+import { authMessage, currentSession, startVisitor } from '@/lib/conta';
 import { requestPlanRecalc } from '@/lib/requestPlanRecalc';
 import {
   clearPendingAnswer,
@@ -158,9 +162,17 @@ function MessageScreen({ title, children, action }) {
 export default function SimuladoPage() {
   const router = useRouter();
 
-  // 'loading' | 'login' | 'error' | 'running' | 'finishing' | 'finishError' | 'finished'
+  // 'loading' | 'intro' | 'error' | 'running' | 'finishing' | 'finishError' | 'finished'
   const [phase, setPhase] = useState('loading');
   const [error, setError] = useState('');
+
+  // Tela inicial de quem ainda não tem sessão, ou cuja sessão o servidor recusou.
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const [isStarting, setIsStarting] = useState(false);
+  const [startError, setStartError] = useState('');
+  const [captchaToken, setCaptchaToken] = useState(null);
+  const [captchaRound, setCaptchaRound] = useState(0);
+  const [isVisitor, setIsVisitor] = useState(false);
 
   const [attemptId, setAttemptId] = useState(null);
   const [questions, setQuestions] = useState([]);
@@ -186,7 +198,8 @@ export default function SimuladoPage() {
 
   const fail = useCallback((err) => {
     setError(err?.message ?? 'Erro inesperado.');
-    setPhase(err?.status === 401 ? 'login' : 'error');
+    setSessionExpired(err?.status === 401);
+    setPhase(err?.status === 401 ? 'intro' : 'error');
   }, []);
 
   const finish = useCallback(async (id) => {
@@ -199,6 +212,8 @@ export default function SimuladoPage() {
       setPriorities(ranked ?? []);
       setPlanStatus(ranked ? 'ready' : 'error');
       setPlanError(ranked ? '' : 'o servidor não respondeu.');
+      const session = await currentSession().catch(() => null);
+      setIsVisitor(Boolean(session?.user.is_anonymous));
       setPhase('finished');
     } catch (err) {
       fail(err);
@@ -247,11 +262,40 @@ export default function SimuladoPage() {
     }
   }, [fail, finish]);
 
-  useEffect(() => {
-    // O estado inicial já é 'loading'; open só muda o estado depois da resposta do servidor.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    open();
+  // Abrir a página não cria nada para quem não tem sessão: isso só acontece em handleStart.
+  const resume = useCallback(async () => {
+    try {
+      if (await currentSession()) await open();
+      else setPhase('intro');
+    } catch (err) {
+      setError(authMessage(err));
+      setPhase('error');
+    }
   }, [open]);
+
+  useEffect(() => {
+    // O estado inicial já é 'loading'; resume só muda o estado depois de ler a sessão.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    resume();
+  }, [resume]);
+
+  async function handleStart() {
+    setIsStarting(true);
+    setStartError('');
+
+    try {
+      await startVisitor(captchaToken, { replaceInvalid: sessionExpired });
+      setSessionExpired(false);
+      setPhase('loading');
+      await open();
+    } catch (err) {
+      setStartError(authMessage(err));
+    } finally {
+      setIsStarting(false);
+      setCaptchaToken(null);
+      setCaptchaRound((round) => round + 1);
+    }
+  }
 
   const totalQuestions = questions.length;
   const question = questions.find((q) => !answeredIds.includes(q.id));
@@ -355,7 +399,8 @@ export default function SimuladoPage() {
   function reopen(discardAttemptId) {
     if (discardAttemptId) clearPendingAnswer(discardAttemptId);
     setPhase('loading');
-    open(discardAttemptId);
+    if (discardAttemptId) open(discardAttemptId);
+    else resume();
   }
 
   if (phase === 'loading' || phase === 'finishing') {
@@ -368,18 +413,36 @@ export default function SimuladoPage() {
     );
   }
 
-  if (phase === 'login') {
+  if (phase === 'intro') {
     return (
       <MessageScreen
-        title="Entre para fazer o simulado"
+        title={sessionExpired ? 'Sua sessão terminou' : 'Descubra o que estudar primeiro'}
         action={
-          <PrimaryButton onClick={() => router.push('/login?next=/simulado')}>
-            Fazer login
-          </PrimaryButton>
+          <div className="space-y-4">
+            <Captcha key={captchaRound} onToken={setCaptchaToken} />
+            {startError && (
+              <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+                {startError}
+              </p>
+            )}
+            <PrimaryButton
+              onClick={handleStart}
+              disabled={isStarting || (captchaEnabled && !captchaToken)}
+            >
+              {isStarting ? 'Preparando...' : sessionExpired ? 'Começar outro diagnóstico' : 'Começar diagnóstico'}
+            </PrimaryButton>
+            <p className="text-sm text-zinc-700">
+              Já tem conta?{' '}
+              <Link href="/login?next=/simulado" className="font-semibold text-zinc-950 underline">
+                Entrar
+              </Link>
+            </p>
+          </div>
         }
       >
-        Suas respostas ficam salvas na sua conta e você pode continuar em
-        outro aparelho.
+        {sessionExpired
+          ? 'Entre na sua conta para continuar de onde parou, ou comece outro diagnóstico.'
+          : 'São até 12 questões, em cerca de 30 minutos. Você pode pausar e voltar. No fim, vê seu plano de estudos, sem precisar de cadastro.'}
       </MessageScreen>
     );
   }
@@ -426,12 +489,14 @@ export default function SimuladoPage() {
             </span>
             <button
               type="button"
-              onClick={() => router.push('/dashboard')}
+              onClick={() => router.push(isVisitor ? '/plano' : '/dashboard')}
               className="rounded-lg bg-zinc-950 px-4 py-2 text-xs font-semibold text-white hover:bg-zinc-800"
             >
-              Ir para o dashboard
+              {isVisitor ? 'Ver meu plano' : 'Ir para o dashboard'}
             </button>
           </div>
+
+          {isVisitor && <SalvarPlano />}
 
           <section className="grid gap-4 sm:grid-cols-3">
             <Card>
