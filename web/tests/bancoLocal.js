@@ -11,6 +11,7 @@ const read = (file) => readFileSync(path.join(repoRoot, 'supabase', file), 'utf8
 export const EXAM = 'e79a1e97-ea7a-40f1-b3bd-37c02ad616c9';
 export const A = 'aaaaaaaa-0000-4000-8000-000000000001';
 export const B = 'bbbbbbbb-0000-4000-8000-000000000002';
+export const V = 'cccccccc-0000-4000-8000-000000000003'; // visitante: sessão anônima do Supabase
 
 // O que o Supabase já traz pronto.
 const SUPABASE = `
@@ -18,7 +19,7 @@ const SUPABASE = `
   create role service_role nologin bypassrls;
   grant usage on schema public to anon, authenticated, service_role;
   create schema auth; grant usage on schema auth to anon, authenticated, service_role;
-  create table auth.users (id uuid primary key);
+  create table auth.users (id uuid primary key, is_anonymous boolean not null default false);
   create function auth.uid() returns uuid language sql stable as
     $$ select (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub')::uuid $$;
 `;
@@ -32,7 +33,7 @@ const FORA_DO_SCHEMA = `
   grant select on public.study_plan_items to authenticated;
 `;
 
-export const LAST_MIGRATION = '20261228000001_p12_fecha_escrita_do_cliente.sql';
+export const LAST_MIGRATION = '20270102000000_p13_leva_diagnostico.sql';
 
 export async function criarBanco({ ate = LAST_MIGRATION } = {}) {
   const pg = new PGlite();
@@ -46,7 +47,7 @@ export async function criarBanco({ ate = LAST_MIGRATION } = {}) {
     matematica: 'Matemática', linguagens: 'Linguagens',
     ciencias_natureza: 'Ciências da Natureza', humanas: 'Ciências Humanas',
   };
-  await pg.query(`insert into auth.users values ($1), ($2)`, [A, B]);
+  await pg.query(`insert into auth.users values ($1, false), ($2, false), ($3, true)`, [A, B, V]);
   await pg.query(`insert into public.exam_profiles (id, name, category, scoring_model) values ($1, 'ENEM', 'vestibular', 'tri_consistency')`, [EXAM]);
   for (const t of seed.topics) {
     await pg.query(`insert into public.topics (subject, subtopic) values ($1, $2)`, [areas[t.subject], t.name]);
@@ -68,10 +69,10 @@ export async function criarBanco({ ate = LAST_MIGRATION } = {}) {
 export const rodarMigration = (pg, file) => pg.exec(read(`migrations/${file}`));
 
 // Roda como a API do Supabase rodaria: com o papel e o usuário do token.
-export async function como(pg, role, userId, sql, params = []) {
+export async function como(pg, role, userId, sql, params = [], claims = {}) {
   return pg.transaction(async (tx) => {
     await tx.query(`select set_config('request.jwt.claims', $1, true)`, [
-      JSON.stringify(userId ? { sub: userId, role } : { role }),
+      JSON.stringify(userId ? { sub: userId, role, ...claims } : { role }),
     ]);
     await tx.exec(`set local role ${role}`);
     return (await tx.query(sql, params)).rows;
@@ -80,4 +81,8 @@ export async function como(pg, role, userId, sql, params = []) {
 
 export const servidor = (pg, sql, params) => como(pg, 'service_role', null, sql, params);
 export const aluno = (pg, userId, sql, params) => como(pg, 'authenticated', userId, sql, params);
-export const visitante = (pg, sql, params) => como(pg, 'anon', null, sql, params);
+// Sem sessão nenhuma: só a chave pública.
+export const semSessao = (pg, sql, params) => como(pg, 'anon', null, sql, params);
+// Visitante com sessão anônima: o Supabase usa o papel authenticated, com is_anonymous no token.
+export const anonimo = (pg, sql, params) =>
+  como(pg, 'authenticated', V, sql, params, { is_anonymous: true });

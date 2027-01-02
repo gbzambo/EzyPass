@@ -5,7 +5,11 @@ const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
 export const supabase =
   supabaseUrl && supabaseAnonKey
-    ? createClient(supabaseUrl, supabaseAnonKey)
+    ? createClient(supabaseUrl, supabaseAnonKey, {
+        // Só /redefinir-senha lê link de e-mail, e sem trocar a sessão: senão abrir o link
+        // apagaria a sessão de visitante deste navegador.
+        auth: { detectSessionInUrl: false },
+      })
     : null;
 
 export function getSupabase() {
